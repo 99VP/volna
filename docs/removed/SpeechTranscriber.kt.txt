@@ -1,0 +1,468 @@
+package com.volna.player.net
+
+import android.content.Context
+import android.media.AudioFormat
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.net.Uri
+import com.volna.player.data.OnlineRepository
+import com.volna.player.data.Track
+import com.volna.player.util.DoH
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import org.vosk.Model
+import org.vosk.Recognizer
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.IOException
+import java.nio.ByteOrder
+import java.util.concurrent.TimeUnit
+import java.util.zip.ZipInputStream
+
+/**
+ * Распознавание речи прямо из аудио трека (Vosk, офлайн).
+ *
+ * Для песен это скорее эксперимент: Vosk обучен на речи, а не на вокале.
+ * Зато для подкастов, лекций, видео и живых записей работает нормально.
+ * Текст песни по-прежнему берётся из LRCLIB — он точнее.
+ *
+ * Модель скачивается один раз (~40-46 МБ) и лежит в filesDir/vosk.
+ */
+object SpeechTranscriber {
+
+    private data class ModelInfo(val dir: String, val url: String)
+
+    private val models = mapOf(
+        "ru" to ModelInfo(
+            dir = "vosk-model-small-ru-0.22",
+            url = "https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip",
+        ),
+        "en" to ModelInfo(
+            dir = "vosk-model-small-en-us-0.15",
+            url = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip",
+        ),
+    )
+
+    @Volatile
+    private var cachedModel: Model? = null
+
+    @Volatile
+    private var cachedLanguage: String? = null
+
+    private val http: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .dns(DoH.dns)
+        .build()
+
+    private sealed class Source {
+        class Local(val uri: Uri) : Source()
+        class Remote(val file: File) : Source()
+    }
+
+    suspend fun transcribe(
+        context: Context,
+        track: Track,
+        language: String,
+        cleanVocals: Boolean,
+        onProgress: (Float?, String) -> Unit,
+    ): String = withContext(Dispatchers.IO) {
+        val modelDir = ensureModel(context, language, onProgress)
+        onProgress(null, if (cleanVocals) "Выделение вокала и шума…" else "Подготовка аудио…")
+        val source = prepareAudio(context, track, onProgress)
+        onProgress(0f, "Распознавание…")
+        recognize(context, modelDir, source, cleanVocals, language, onProgress)
+    }
+
+    private fun ensureModel(
+        context: Context,
+        language: String,
+        onProgress: (Float?, String) -> Unit,
+    ): File {
+        val info = models[language] ?: throw IOException("Нет модели для языка $language")
+        val root = File(context.filesDir, "vosk").apply { mkdirs() }
+        val target = File(root, info.dir)
+        if (File(target, "am").exists()) return target
+        if (target.exists()) target.deleteRecursively()
+        val zip = File(context.cacheDir, "${info.dir}.zip")
+        if (!zip.exists() || zip.length() < 1_000_000L) {
+            onProgress(0f, "Скачивание модели ${info.dir}…")
+            download(info.url, zip) { fraction ->
+                onProgress(fraction, "Скачивание модели…")
+            }
+        }
+        onProgress(null, "Распаковка модели…")
+        unzip(zip, root)
+        if (!File(target, "am").exists()) {
+            throw IOException("Модель распаковалась неверно")
+        }
+        runCatching { zip.delete() }
+        return target
+    }
+
+    private suspend fun prepareAudio(
+        context: Context,
+        track: Track,
+        onProgress: (Float?, String) -> Unit,
+    ): Source {
+        val local = track.localUri
+        if (!local.isNullOrBlank()) return Source.Local(Uri.parse(local))
+        val url = track.streamUrl?.takeIf { it.isNotBlank() } ?: run {
+            val page = track.pageUrl?.takeIf { it.isNotBlank() }
+                ?: throw IOException("Нет ссылки на трек")
+            OnlineRepository.resolve(page).url
+        }
+        val file = File(context.cacheDir, "volna_asr_${track.id.hashCode()}.audio")
+        onProgress(0f, "Загрузка аудио…")
+        download(url, file) { fraction ->
+            onProgress(fraction, "Загрузка аудио…")
+        }
+        return Source.Remote(file)
+    }
+
+    private fun download(url: String, target: File, onProgress: (Float?) -> Unit) {
+        val proxy = ProxyRuntime.currentProxy()
+        val clients = ArrayList<OkHttpClient>(2)
+        if (proxy != null) {
+            clients += http.newBuilder().proxy(proxy).build()
+        }
+        clients += http
+        var lastError: Exception? = null
+        for (client in clients) {
+            val result = runCatching {
+                client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                    if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+                    val body = response.body ?: throw IOException("Пустой ответ")
+                    val total = body.contentLength()
+                    body.byteStream().use { input ->
+                        target.outputStream().use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            var read = 0L
+                            while (true) {
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                output.write(buffer, 0, n)
+                                read += n
+                                onProgress(
+                                    if (total > 0) {
+                                        (read.toFloat() / total).coerceIn(0f, 1f)
+                                    } else {
+                                        null
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (result.isSuccess && target.length() > 0L) return
+            lastError = result.exceptionOrNull() as? Exception
+            runCatching { target.delete() }
+        }
+        throw lastError ?: IOException("Не удалось скачать файл")
+    }
+
+    private fun unzip(zip: File, root: File) {
+        val canonicalRoot = root.canonicalFile
+        ZipInputStream(BufferedInputStream(zip.inputStream())).use { input ->
+            while (true) {
+                val entry = input.nextEntry ?: break
+                val outFile = File(root, entry.name)
+                if (!outFile.canonicalPath.startsWith(canonicalRoot.path + File.separator)) {
+                    throw IOException("Некорректный zip")
+                }
+                if (entry.isDirectory) {
+                    outFile.mkdirs()
+                } else {
+                    outFile.parentFile?.mkdirs()
+                    outFile.outputStream().use { output -> input.copyTo(output) }
+                }
+                input.closeEntry()
+            }
+        }
+    }
+
+    private fun recognize(
+        context: Context,
+        modelDir: File,
+        source: Source,
+        cleanVocals: Boolean,
+        language: String,
+        onProgress: (Float?, String) -> Unit,
+    ): String {
+        val extractor = MediaExtractor()
+        var codec: MediaCodec? = null
+        var model: Model? = null
+        var recognizer: Recognizer? = null
+        return try {
+            when (source) {
+                is Source.Local -> extractor.setDataSource(context, source.uri, null)
+                is Source.Remote -> extractor.setDataSource(source.file.absolutePath)
+            }
+            var trackIndex = -1
+            var format: MediaFormat? = null
+            for (i in 0 until extractor.trackCount) {
+                val candidate = extractor.getTrackFormat(i)
+                val mime = candidate.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("audio/")) {
+                    trackIndex = i
+                    format = candidate
+                    break
+                }
+            }
+            if (trackIndex < 0 || format == null) throw IOException("В файле нет аудиодорожки")
+            extractor.selectTrack(trackIndex)
+            val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+            val durationUs = runCatching {
+                format.getLong(MediaFormat.KEY_DURATION)
+            }.getOrDefault(0L)
+
+            val decoder = MediaCodec.createDecoderByType(mime)
+            codec = decoder
+            decoder.configure(format, null, null, 0)
+            decoder.start()
+
+            val cached = cachedModel?.takeIf { cachedLanguage == language }
+            val modelInstance = cached ?: Model(modelDir.absolutePath).also {
+                cachedModel = it
+                cachedLanguage = language
+            }
+            model = modelInstance
+            val rec = Recognizer(modelInstance, 16000.0f)
+            rec.setWords(true)
+            recognizer = rec
+
+            val info = MediaCodec.BufferInfo()
+            var inputDone = false
+            var outputDone = false
+            var sampleRate = 0
+            var channels = 0
+            var resampler: Resampler? = null
+            val gate = NoiseGate()
+
+            while (!outputDone) {
+                if (!inputDone) {
+                    val inIndex = decoder.dequeueInputBuffer(10_000L)
+                    if (inIndex >= 0) {
+                        val buffer = decoder.getInputBuffer(inIndex)
+                        if (buffer == null) {
+                            decoder.queueInputBuffer(inIndex, 0, 0, 0, 0)
+                        } else {
+                            val size = extractor.readSampleData(buffer, 0)
+                            if (size < 0) {
+                                decoder.queueInputBuffer(
+                                    inIndex, 0, 0, 0,
+                                    MediaCodec.BUFFER_FLAG_END_OF_STREAM,
+                                )
+                                inputDone = true
+                            } else {
+                                decoder.queueInputBuffer(
+                                    inIndex, 0, size, extractor.sampleTime, 0,
+                                )
+                                extractor.advance()
+                            }
+                        }
+                    }
+                }
+
+                when (val outIndex = decoder.dequeueOutputBuffer(info, 10_000L)) {
+                    MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        val outFormat = decoder.outputFormat
+                        sampleRate = runCatching {
+                            outFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                        }.getOrDefault(0)
+                        channels = runCatching {
+                            outFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        }.getOrDefault(0)
+                        if (sampleRate > 0 && channels > 0) {
+                            resampler = Resampler(sampleRate, 16000, channels, cleanVocals)
+                        }
+                    }
+                    MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
+                    else -> if (outIndex >= 0) {
+                        if (info.size > 0 && channels > 0) {
+                            val buffer = decoder.getOutputBuffer(outIndex)
+                            val rs = resampler
+                            if (buffer != null && rs != null) {
+                                buffer.position(info.offset)
+                                buffer.limit(info.offset + info.size)
+                                buffer.order(ByteOrder.LITTLE_ENDIAN)
+                                val pcm = ShortArray(info.size / 2)
+                                buffer.asShortBuffer().get(pcm)
+                                var mono = rs.process(pcm)
+                                if (cleanVocals) mono = gate.process(mono)
+                                // Совсем тихие куски (интро/проигрыши) не гоняем.
+                                var peak = 0
+                                for (sample in mono) {
+                                    val value = if (sample < 0) -sample.toInt() else sample.toInt()
+                                    if (value > peak) peak = value
+                                }
+                                if (mono.isNotEmpty() && peak > 300) {
+                                    rec.acceptWaveForm(mono, mono.size)
+                                }
+                            }
+                        }
+                        decoder.releaseOutputBuffer(outIndex, false)
+                        if (durationUs > 0) {
+                            onProgress(
+                                (info.presentationTimeUs.toFloat() / durationUs)
+                                    .coerceIn(0f, 1f),
+                                "Распознавание…",
+                            )
+                        }
+                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
+                            outputDone = true
+                        }
+                    }
+                }
+            }
+            val result = JSONObject(rec.finalResult)
+            val words = result.optJSONArray("result")
+            if (words != null && words.length() > 0) {
+                punctuate(words)
+            } else {
+                result.optString("text").trim()
+                    .replaceFirstChar { it.uppercase() }
+            }
+        } finally {
+            runCatching { recognizer?.close() }
+            if (model != null && model !== cachedModel) runCatching { model?.close() }
+            runCatching { codec?.stop() }
+            runCatching { codec?.release() }
+            runCatching { extractor.release() }
+            // Временное аудио больше не нужно; модель остаётся.
+            if (source is Source.Remote) runCatching { source.file.delete() }
+        }
+    }
+
+    /** Расставляет точки и запятые по паузам между словами Vosk. */
+    private fun punctuate(words: JSONArray): String {
+        val builder = StringBuilder()
+        var previousEnd = 0.0
+        var sentenceStart = true
+        for (i in 0 until words.length()) {
+            val word = words.optJSONObject(i) ?: continue
+            val text = word.optString("word").trim()
+            if (text.isBlank()) continue
+            val start = word.optDouble("start", previousEnd)
+            val end = word.optDouble("end", start)
+            if (builder.isNotEmpty()) {
+                val gap = start - previousEnd
+                when {
+                    gap > 0.65 -> {
+                        builder.append(". ")
+                        sentenceStart = true
+                    }
+                    gap > 0.28 -> builder.append(", ")
+                    else -> builder.append(' ')
+                }
+            }
+            builder.append(
+                if (sentenceStart) text.replaceFirstChar { it.uppercase() } else text,
+            )
+            sentenceStart = false
+            previousEnd = end
+        }
+        if (builder.isNotEmpty() && !builder.endsWith('.')) builder.append('.')
+        return builder.toString()
+    }
+
+    /**
+     * Даунмикс в моно, выделение центра (вокала) и линейный ресемплинг
+     * до 16 кГц. Плюс простой high-pass, чтобы убрать бас и бочку.
+     */
+    private class Resampler(
+        private val srcRate: Int,
+        private val dstRate: Int,
+        private val channels: Int,
+        private val cleanVocals: Boolean,
+    ) {
+        private var position = 0.0
+        private var hpPrevIn = 0.0
+        private var hpPrevOut = 0.0
+        private val hpAlpha = run {
+            val rc = 1.0 / (2.0 * Math.PI * 120.0)
+            val dt = 1.0 / dstRate
+            rc / (rc + dt)
+        }
+
+        fun process(input: ShortArray): ShortArray {
+            val frames = input.size / channels
+            if (frames < 2) return ShortArray(0)
+            val raw = ShortArray((frames.toDouble() * dstRate / srcRate).toInt() + 2)
+            var o = 0
+            var pos = position
+            val step = srcRate.toDouble() / dstRate
+            while (pos < frames - 1) {
+                val i = pos.toInt()
+                val fraction = pos - i
+                val a = mono(input, i)
+                val b = mono(input, i + 1)
+                val sample = a + (b - a) * fraction
+                raw[o++] = highPass(sample).toInt().coerceIn(-32768, 32767).toShort()
+                pos += step
+            }
+            position = pos - frames
+            return raw.copyOf(o)
+        }
+
+        private fun highPass(value: Double): Double {
+            if (!cleanVocals) return value
+            val out = hpAlpha * (hpPrevOut + value - hpPrevIn)
+            hpPrevIn = value
+            hpPrevOut = out
+            return out
+        }
+
+        private fun mono(input: ShortArray, frame: Int): Double {
+            val base = frame * channels
+            if (cleanVocals && channels >= 2) {
+                // Вокал обычно в центре: (L+R)/2, широкие инструменты уходят.
+                return (input[base].toDouble() + input[base + 1].toDouble()) / 2.0
+            }
+            var sum = 0.0
+            for (c in 0 until channels) sum += input[base + c].toDouble()
+            return sum / channels
+        }
+    }
+
+    /** Мягкий шумовой затвор: тихие фоновые части приглушаются, речь остаётся. */
+    private class NoiseGate {
+        private var noiseFloor = 0.002
+        private var gain = 1.0
+        private val frame = 160 // 10 мс при 16 кГц
+
+        fun process(input: ShortArray): ShortArray {
+            if (input.isEmpty()) return input
+            val out = ShortArray(input.size)
+            var i = 0
+            while (i < input.size) {
+                val end = minOf(i + frame, input.size)
+                var sum = 0.0
+                for (j in i until end) {
+                    val x = input[j] / 32768.0
+                    sum += x * x
+                }
+                val rms = Math.sqrt(sum / (end - i).coerceAtLeast(1))
+                noiseFloor = minOf(noiseFloor * 1.002 + 1e-9, rms)
+                val threshold = maxOf(noiseFloor * 2.5, 0.0035)
+                val target = if (rms < threshold) {
+                    0.25 + 0.75 * (rms / threshold).coerceIn(0.0, 1.0)
+                } else {
+                    1.0
+                }
+                gain += (target - gain) * 0.25
+                for (j in i until end) {
+                    out[j] = (input[j] * gain).toInt().coerceIn(-32768, 32767).toShort()
+                }
+                i = end
+            }
+            return out
+        }
+    }
+}

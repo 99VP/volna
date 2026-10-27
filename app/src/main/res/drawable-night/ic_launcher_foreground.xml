@@ -1,0 +1,24 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Ночной вариант иконки: тёмный знак на светлой подложке. -->
+    <group
+        android:translateX="22"
+        android:translateY="22"
+        android:scaleX="2"
+        android:scaleY="2">
+        <path
+            android:fillColor="#1E1E22"
+            android:strokeColor="#2A2A2F"
+            android:strokeWidth="1"
+            android:pathData="M10.5,1.5 L21.5,1.5 A9,9 0 0 1 30.5,10.5 L30.5,21.5 A9,9 0 0 1 21.5,30.5 L10.5,30.5 A9,9 0 0 1 1.5,21.5 L1.5,10.5 A9,9 0 0 1 10.5,1.5 Z" />
+        <path
+            android:fillColor="#5B8CFF"
+            android:strokeColor="#5B8CFF"
+            android:strokeWidth="2.2"
+            android:strokeLineCap="round"
+            android:pathData="M4.5,17 C6.5,13 8.5,13 10.5,17 C12.5,21 14.5,21 16.5,17 C18.5,13 20.5,13 22.5,17 C24.5,21 26.5,21 28.5,17" />
+    </group>
+</vector>

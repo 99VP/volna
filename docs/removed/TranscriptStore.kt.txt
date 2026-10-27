@@ -1,0 +1,29 @@
+package com.volna.player.data
+
+import android.content.Context
+import android.content.SharedPreferences
+
+/** Кэш распознанного текста: повторное открытие не запускает модель заново. */
+object TranscriptStore {
+
+    private var prefs: SharedPreferences? = null
+
+    fun init(context: Context) {
+        if (prefs == null) {
+            prefs = context.applicationContext
+                .getSharedPreferences("volna_transcripts", Context.MODE_PRIVATE)
+        }
+    }
+
+    fun get(signature: String): String? =
+        prefs?.getString("t:$signature", null)?.takeIf { it.isNotBlank() }
+
+    fun put(signature: String, text: String) {
+        if (signature.isBlank() || text.isBlank()) return
+        prefs?.edit()?.putString("t:$signature", text)?.apply()
+    }
+
+    fun clear() {
+        prefs?.edit()?.clear()?.apply()
+    }
+}

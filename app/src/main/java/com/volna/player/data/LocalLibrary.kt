@@ -1,0 +1,129 @@
+package com.volna.player.data
+
+import android.content.ContentUris
+import android.content.Context
+import android.net.Uri
+import android.provider.MediaStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** Локальная музыка телефона через MediaStore. */
+object LocalLibrary {
+
+    private val albumArtBase: Uri = Uri.parse("content://media/external/audio/albumart")
+
+    suspend fun load(context: Context): List<Track> = withContext(Dispatchers.IO) {
+        val out = ArrayList<Track>()
+        val projection = arrayOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.ALBUM,
+            MediaStore.Audio.Media.ALBUM_ID,
+            MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.DATE_ADDED,
+            MediaStore.Audio.Media.DISPLAY_NAME,
+            MediaStore.Audio.Media.RELATIVE_PATH,
+            MediaStore.Audio.Media.ALBUM_ARTIST,
+        )
+        val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
+        // новые (недавно добавленные) - сверху
+        val sort = "${MediaStore.Audio.Media.DATE_ADDED} DESC"
+
+        runCatching {
+            context.contentResolver.query(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, projection, selection, null, sort,
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+                val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
+                val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+                val displayCol = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
+                val pathCol = cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
+                val albumArtistCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM_ARTIST)
+
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(idCol)
+                    val rawArtist = cursor.getString(artistCol).orEmpty()
+                    val albumArtist = if (albumArtistCol >= 0) {
+                        cursor.getString(albumArtistCol).orEmpty()
+                    } else {
+                        ""
+                    }
+                    val displayName = if (displayCol >= 0) {
+                        cursor.getString(displayCol).orEmpty()
+                    } else {
+                        ""
+                    }
+                    val relativePath = if (pathCol >= 0) {
+                        cursor.getString(pathCol).orEmpty()
+                    } else {
+                        ""
+                    }
+                    val mediaTitle = cursor.getString(titleCol).orEmpty()
+                    val album = cursor.getString(albumCol).orEmpty()
+                    val parsed = parseFileMeta(displayName, relativePath)
+                    var artist = rawArtist
+                        .takeUnless { it.equals("<unknown>", true) || it.isBlank() }
+                        ?: albumArtist.takeUnless { it.equals("<unknown>", true) || it.isBlank() }
+                        ?: parsed.first
+                    var title = mediaTitle
+                        .takeUnless {
+                            it.isBlank() ||
+                                it.equals("<unknown>", true) ||
+                                it.equals(displayName.substringBeforeLast('.'), true)
+                        }
+                        ?: parsed.second
+                    if (title.isBlank()) title = "Без названия"
+                    if (artist.isBlank()) artist = parsed.first
+                    val albumId = cursor.getLong(albumIdCol)
+                    val contentUri = ContentUris.withAppendedId(
+                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id,
+                    )
+                    val artUri = ContentUris.withAppendedId(albumArtBase, albumId).toString()
+                    out.add(
+                        Track(
+                            id = "local:$id",
+                            title = title,
+                            artist = artist,
+                            album = album.ifBlank { relativePath.trimEnd('/').substringAfterLast('/', "") },
+                            durationMs = cursor.getLong(durationCol),
+                            localUri = contentUri.toString(),
+                            artworkUri = artUri,
+                            source = TrackSource.LOCAL,
+                        ),
+                    )
+                }
+            }
+        }
+        out
+    }
+
+    /**
+     * Если теги пустые/битые, достаём исполнителя и название из имени файла
+     * и папки: "01. Artist - Title.mp3", "Artist – Title.flac", "Music/Artist/...".
+     */
+    private fun parseFileMeta(displayName: String, relativePath: String): Pair<String, String> {
+        var name = displayName.substringBeforeLast('.').trim()
+        if (name.isBlank()) return "" to ""
+        name = name.replace(Regex("^\\d{1,3}[\\s._-]+"), "").trim()
+        val separators = listOf(" - ", " – ", " — ", " _ ", "_")
+        for (separator in separators) {
+            if (!name.contains(separator)) continue
+            val left = name.substringBefore(separator).trim()
+            val right = name.substringAfter(separator).trim()
+            if (left.length >= 2 && right.length >= 2) {
+                return left to right
+            }
+        }
+        val folders = relativePath.split('/').map { it.trim() }.filter { it.isNotBlank() }
+        val folderArtist = folders.lastOrNull { folder ->
+            folder.lowercase() !in setOf(
+                "music", "download", "downloads", "audio", "sounds", "музыка", "загрузки",
+            ) && !folder.equals("Volna", true)
+        }.orEmpty()
+        return folderArtist to name
+    }
+}

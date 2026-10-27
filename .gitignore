@@ -1,0 +1,20 @@
+# Секреты подписи — не хранить в репозитории
+keystore.properties
+*.keystore
+*.jks
+*.p12
+
+# Локальные пути SDK
+local.properties
+
+# Сборка
+.gradle/
+build/
+.kotlin/
+app/build/
+app/.cxx/
+captures/
+
+# Готовые APK и контрольные суммы — только в Releases
+Volna-*.apk
+SHA256SUMS.txt
