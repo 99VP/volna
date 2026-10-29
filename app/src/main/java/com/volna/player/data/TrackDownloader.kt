@@ -2,14 +2,19 @@ package com.volna.player.data
 
 import android.content.ContentValues
 import android.content.Context
+import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
+import com.volna.player.net.BypassState
+import com.volna.player.net.ProxyRuntime
 import com.volna.player.util.DoH
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /** Скачивание аудио трека в память телефона (папка Музыка/Волна) через MediaStore. */
@@ -165,5 +170,53 @@ object TrackDownloader {
             runCatching { resolver.delete(uri, null, null) }
             throw e
         }
+    }
+
+    /** Сохраняет обложку рядом с приложением, чтобы локальная копия выглядела так же. */
+    suspend fun downloadArtwork(
+        context: Context,
+        url: String?,
+        key: String,
+    ): String? = withContext(Dispatchers.IO) {
+        if (url.isNullOrBlank() || !url.startsWith("http")) return@withContext null
+        val hash = MessageDigest.getInstance("SHA-256")
+            .digest(key.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+            .take(24)
+        val dir = File(context.filesDir, "covers").apply { mkdirs() }
+        val file = File(dir, "$hash.jpg")
+        if (file.exists() && file.length() > 0) return@withContext Uri.fromFile(file).toString()
+
+        val network = OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .dns(DoH.dns)
+            .followRedirects(true)
+            .build()
+        val proxy = ProxyRuntime.downloadProxy()
+            ?.let { network.newBuilder().proxy(it).build() }
+        val clients = if (ProxyRuntime.state.value == BypassState.READY) {
+            listOfNotNull(proxy, network)
+        } else {
+            listOfNotNull(network, proxy)
+        }
+        for (client in clients) {
+            val bytes = runCatching {
+                client.newCall(
+                    Request.Builder()
+                        .url(url)
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 10) VolnaPlayer")
+                        .build(),
+                ).execute().use { response ->
+                    if (!response.isSuccessful) return@use null
+                    response.body?.bytes()
+                }
+            }.getOrNull()
+            if (bytes != null && bytes.isNotEmpty()) {
+                runCatching { file.writeBytes(bytes) }
+                if (file.length() > 0) return@withContext Uri.fromFile(file).toString()
+            }
+        }
+        null
     }
 }

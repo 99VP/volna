@@ -1,0 +1,846 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
+package com.volna.player.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.volna.player.R
+import com.volna.player.data.MediaFiles
+import com.volna.player.data.Playlist
+import com.volna.player.data.Track
+import com.volna.player.player.PlayerViewModel
+
+/**
+ * «Файлы»: локальная музыка, избранное/история и плейлисты.
+ * Плейлист открывается поверх вкладок, без нижнего меню.
+ */
+@Composable
+fun FilesScreen(
+    vm: PlayerViewModel,
+    active: Boolean,
+    onPlaylistDetail: (Boolean, String?) -> Unit,
+    onSearch: () -> Unit,
+    onWatch: () -> Unit,
+) {
+    var tab by remember { mutableIntStateOf(0) }
+    var playlistOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(active) {
+        if (!active) {
+            playlistOpen = false
+            onPlaylistDetail(false, null)
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        if (!playlistOpen) {
+            TabRow(
+                selectedTabIndex = tab,
+                containerColor = MaterialTheme.colorScheme.background,
+                contentColor = MaterialTheme.colorScheme.primary,
+            ) {
+                listOf("Локальная", "Музыка", "Плейлисты").forEachIndexed { index, title ->
+                    Tab(
+                        selected = tab == index,
+                        onClick = {
+                            tab = index
+                            if (index != 2) onPlaylistDetail(false, null)
+                        },
+                        text = { Text(title, maxLines = 1, style = MaterialTheme.typography.labelLarge) },
+                    )
+                }
+            }
+        }
+        when (tab) {
+            0 -> LocalTab(vm)
+            1 -> MusicTab(vm)
+            else -> PlaylistsTab(
+                vm = vm,
+                active = active,
+                onDetailChange = { open, name ->
+                    playlistOpen = open
+                    onPlaylistDetail(open, name)
+                },
+                onSearch = onSearch,
+                onWatch = onWatch,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LocalTab(vm: PlayerViewModel) {
+    val context = LocalContext.current
+    val tracks by vm.localTracks.collectAsState()
+    val hidden by vm.hiddenLocal.collectAsState()
+    val loading by vm.loadingLocal.collectAsState()
+
+    val permission = if (Build.VERSION.SDK_INT >= 33) {
+        Manifest.permission.READ_MEDIA_AUDIO
+    } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+    var granted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, permission) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    val launcher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { ok ->
+        granted = ok
+        if (ok) vm.loadLocal()
+    }
+    LaunchedEffect(granted) { if (granted) vm.loadLocal() }
+
+    if (!granted) {
+        Column(
+            Modifier.fillMaxSize().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                painterResource(R.drawable.ic_library),
+                contentDescription = null,
+                modifier = Modifier.size(56.dp),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.height(16.dp))
+            Text("Доступ к музыке", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Волна покажет аудиофайлы, которые лежат в памяти телефона.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(20.dp))
+            Button(onClick = { launcher.launch(permission) }) { Text("Разрешить") }
+        }
+        return
+    }
+
+    var query by remember { mutableStateOf("") }
+    var showHidden by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<Track?>(null) }
+
+    val filtered = remember(tracks, query) {
+        if (query.isBlank()) tracks else tracks.filter {
+            it.title.contains(query, ignoreCase = true) ||
+                it.artist.contains(query, ignoreCase = true)
+        }
+    }
+
+    editing?.let { track ->
+        LocalEditorScreen(
+            vm = vm,
+            track = track,
+            onClose = { editing = null },
+        )
+    }
+
+    if (loading && tracks.isEmpty()) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        return
+    }
+
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                placeholder = { Text("Поиск в локальной музыке") },
+                singleLine = true,
+            )
+        }
+        item {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Локальная · ${filtered.size}",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                if (hidden.isNotEmpty()) {
+                    TextButton(onClick = { showHidden = !showHidden }) {
+                        Text(if (showHidden) "Скрыть скрытые" else "Скрытые · ${hidden.size}")
+                    }
+                }
+            }
+        }
+        if (tracks.isEmpty()) {
+            item { EmptyHint("На телефоне не найдено музыки") }
+        } else if (filtered.isEmpty()) {
+            item { EmptyHint("Ничего не найдено") }
+        }
+        itemsIndexed(filtered, key = { _, t -> t.id }) { index, track ->
+            LocalTrackRow(
+                track = track,
+                onPlay = { vm.playTracks(filtered, index) },
+                onEdit = { editing = track },
+                onHide = { vm.hideLocal(track) },
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+        }
+        if (showHidden && hidden.isNotEmpty()) {
+            item {
+                Text(
+                    "Скрытые",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                )
+            }
+            items(hidden, key = { "hidden-${it.id}" }) { track ->
+                HiddenTrackRow(track = track, onRestore = { vm.restoreLocal(track) })
+                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalTrackRow(
+    track: Track,
+    onPlay: () -> Unit,
+    onEdit: () -> Unit,
+    onHide: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = onPlay, onLongClick = onEdit)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(48.dp)) {
+            VolnaArtwork(
+                model = track.artworkUri,
+                isLocal = true,
+                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)),
+            )
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(3.dp)
+                    .size(18.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.Black.copy(alpha = 0.45f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_edit),
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(11.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                track.title,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            TrackSecondaryLine(track)
+        }
+        IconButton(onClick = onEdit) {
+            Icon(
+                painterResource(R.drawable.ic_edit),
+                contentDescription = "Изменить",
+                modifier = Modifier.size(19.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        IconButton(onClick = onHide) {
+            Icon(
+                painterResource(R.drawable.ic_close),
+                contentDescription = "Убрать из локальной",
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HiddenTrackRow(track: Track, onRestore: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        VolnaArtwork(
+            model = track.artworkUri,
+            isLocal = true,
+            modifier = Modifier.size(44.dp).clip(RoundedCornerShape(11.dp)),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                track.title,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            TrackSecondaryLine(track)
+        }
+        TextButton(onClick = onRestore) { Text("Вернуть") }
+    }
+}
+
+@Composable
+private fun MusicTab(vm: PlayerViewModel) {
+    val favorites by vm.favorites.collectAsState()
+    val history by vm.history.collectAsState()
+    var favExpanded by remember { mutableStateOf(false) }
+    var histExpanded by remember { mutableStateOf(false) }
+
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            SectionHeader(
+                title = "Избранное · ${favorites.size}",
+                onPlay = if (favorites.isNotEmpty()) {
+                    { vm.playTracks(favorites, 0) }
+                } else {
+                    null
+                },
+            )
+        }
+        if (favorites.isEmpty()) {
+            item { EmptyHint("Пока нет избранного") }
+        } else {
+            itemsIndexed(favorites.take(3)) { index, track ->
+                SimpleTrackRow(
+                    track = track,
+                    onClick = { vm.playTracks(favorites, index) },
+                    onRemove = { vm.toggleFavorite(track) },
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+            }
+            if (favorites.size > 3) {
+                item {
+                    ExpandButton(
+                        expanded = favExpanded,
+                        total = favorites.size,
+                        onClick = { favExpanded = !favExpanded },
+                    )
+                }
+                item {
+                    AnimatedVisibility(
+                        visible = favExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut(),
+                    ) {
+                        Column {
+                            favorites.drop(3).forEachIndexed { i, track ->
+                                SimpleTrackRow(
+                                    track = track,
+                                    onClick = { vm.playTracks(favorites, i + 3) },
+                                    onRemove = { vm.toggleFavorite(track) },
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Spacer(Modifier.height(12.dp))
+            SectionHeader(
+                title = "История",
+                onPlay = null,
+                action = if (history.isNotEmpty()) {
+                    { TextButton(onClick = { vm.clearHistory() }) { Text("Очистить") } }
+                } else {
+                    null
+                },
+            )
+        }
+        if (history.isEmpty()) {
+            item { EmptyHint("История пуста") }
+        } else {
+            val hist = history.take(60)
+            itemsIndexed(hist.take(3)) { index, track ->
+                SimpleTrackRow(
+                    track = track,
+                    onClick = { vm.playTracks(hist, index) },
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+            }
+            if (hist.size > 3) {
+                item {
+                    ExpandButton(
+                        expanded = histExpanded,
+                        total = hist.size,
+                        onClick = { histExpanded = !histExpanded },
+                    )
+                }
+                item {
+                    AnimatedVisibility(
+                        visible = histExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut(),
+                    ) {
+                        Column {
+                            hist.drop(3).forEachIndexed { i, track ->
+                                SimpleTrackRow(
+                                    track = track,
+                                    onClick = { vm.playTracks(hist, i + 3) },
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(
+    title: String,
+    onPlay: (() -> Unit)?,
+    action: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        if (onPlay != null) {
+            TextButton(onClick = onPlay) { Text("Играть") }
+        }
+        action?.invoke()
+    }
+}
+
+@Composable
+private fun ExpandButton(expanded: Boolean, total: Int, onClick: () -> Unit) {
+    TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+        Text(if (expanded) "Свернуть" else "Показать все · $total")
+    }
+}
+
+@Composable
+private fun SimpleTrackRow(
+    track: Track,
+    onClick: () -> Unit,
+    onRemove: (() -> Unit)? = null,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = onClick, onLongClick = null)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        VolnaArtwork(
+            model = track.artworkUri,
+            isLocal = track.isLocal,
+            modifier = Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                track.title,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            TrackSecondaryLine(track)
+        }
+        if (onRemove != null) {
+            IconButton(onClick = onRemove) {
+                Icon(
+                    painterResource(R.drawable.ic_close),
+                    contentDescription = "Убрать",
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistsTab(
+    vm: PlayerViewModel,
+    active: Boolean,
+    onDetailChange: (Boolean, String?) -> Unit,
+    onSearch: () -> Unit,
+    onWatch: () -> Unit,
+) {
+    val playlists by vm.playlists.collectAsState()
+    var selected by remember { mutableStateOf<Playlist?>(null) }
+    var newName by remember { mutableStateOf("") }
+    var deleting by remember { mutableStateOf<Playlist?>(null) }
+    var editing by remember { mutableStateOf<Playlist?>(null) }
+
+    LaunchedEffect(active) {
+        if (!active) {
+            selected = null
+            editing = null
+            deleting = null
+        }
+    }
+    LaunchedEffect(playlists) {
+        selected = selected?.let { old -> playlists.firstOrNull { it.id == old.id } }
+    }
+    LaunchedEffect(selected) {
+        onDetailChange(selected != null, selected?.name)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onDetailChange(false, null) }
+    }
+
+    val open = selected
+    if (open != null) {
+        PlaylistDetail(
+            vm = vm,
+            playlist = open,
+            onBack = { selected = null },
+            onSearch = onSearch,
+            onWatch = onWatch,
+            onEdit = { editing = open },
+        )
+        editing?.let { playlist ->
+            PlaylistEditDialog(
+                playlist = playlist,
+                onDismiss = { editing = null },
+                onSave = { name, art ->
+                    vm.renamePlaylist(playlist.id, name)
+                    vm.setPlaylistArtwork(playlist.id, art)
+                    editing = null
+                },
+            )
+        }
+        return
+    }
+
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Row(
+                Modifier.fillMaxWidth().padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("Новый плейлист") },
+                    singleLine = true,
+                )
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = {
+                        if (newName.isNotBlank()) {
+                            vm.createPlaylist(newName)
+                            newName = ""
+                        }
+                    },
+                ) { Text("Создать") }
+            }
+        }
+        if (playlists.isEmpty()) {
+            item { EmptyHint("Плейлистов пока нет") }
+        }
+        items(playlists, key = { it.id }) { playlist ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .combinedClickable(
+                        onClick = { selected = playlist },
+                        onLongClick = { editing = playlist },
+                    )
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PlaylistArtwork(playlist, Modifier.size(56.dp))
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        playlist.name,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Text(
+                        "${playlist.tracks.size} треков",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = { deleting = playlist }) {
+                    Icon(
+                        painterResource(R.drawable.ic_close),
+                        contentDescription = "Удалить плейлист",
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+        }
+    }
+
+    deleting?.let { playlist ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Удалить плейлист?") },
+            text = { Text("«${playlist.name}» исчезнет, треки останутся в музыке.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.deletePlaylist(playlist.id)
+                    deleting = null
+                }) { Text("Удалить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleting = null }) { Text("Отмена") }
+            },
+        )
+    }
+    editing?.let { playlist ->
+        PlaylistEditDialog(
+            playlist = playlist,
+            onDismiss = { editing = null },
+            onSave = { name, art ->
+                vm.renamePlaylist(playlist.id, name)
+                vm.setPlaylistArtwork(playlist.id, art)
+                editing = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun PlaylistDetail(
+    vm: PlayerViewModel,
+    playlist: Playlist,
+    onBack: () -> Unit,
+    onSearch: () -> Unit,
+    onWatch: () -> Unit,
+    onEdit: () -> Unit,
+) {
+    BackHandler { onBack() }
+    Column(Modifier.fillMaxSize().edgeSwipeBack { onBack() }) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 2.dp, end = 4.dp, top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Назад")
+            }
+            Text(
+                playlist.name,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier
+                    .weight(1f)
+                    .combinedClickable(onClick = onEdit, onLongClick = onEdit),
+            )
+            IconButton(onClick = onWatch) {
+                Icon(painterResource(R.drawable.ic_watch), contentDescription = "Просмотр")
+            }
+            IconButton(onClick = onSearch) {
+                Icon(painterResource(R.drawable.ic_search), contentDescription = "Поиск")
+            }
+        }
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Button(
+                onClick = { vm.playPlaylist(playlist) },
+                enabled = playlist.tracks.isNotEmpty(),
+            ) { Text("Играть") }
+            Spacer(Modifier.width(4.dp))
+            IconButton(onClick = onEdit) {
+                Icon(
+                    painterResource(R.drawable.ic_edit),
+                    contentDescription = "Переименовать",
+                    modifier = Modifier.size(19.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (playlist.tracks.isEmpty()) {
+            EmptyHint("Плейлист пуст. Добавьте треки кнопкой «+» в плеере.")
+        } else {
+            LazyColumn(Modifier.fillMaxSize()) {
+                itemsIndexed(playlist.tracks, key = { _, t -> t.id }) { index, track ->
+                    PlaylistTrackRow(
+                        track = track,
+                        onPlay = { vm.playTracks(playlist.tracks, index) },
+                        onRemove = { vm.removeFromPlaylist(playlist.id, track) },
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistTrackRow(
+    track: Track,
+    onPlay: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = onPlay, onLongClick = null)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        VolnaArtwork(
+            model = track.artworkUri,
+            isLocal = track.isLocal,
+            modifier = Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                track.title,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            TrackSecondaryLine(track)
+        }
+        IconButton(onClick = onRemove) {
+            Icon(
+                painterResource(R.drawable.ic_close),
+                contentDescription = "Убрать из плейлиста",
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlaylistEditDialog(
+    playlist: Playlist,
+    onDismiss: () -> Unit,
+    onSave: (String, String?) -> Unit,
+) {
+    val context = LocalContext.current
+    var name by remember(playlist.id) { mutableStateOf(playlist.name) }
+    var art by remember(playlist.id) { mutableStateOf(playlist.artworkUri) }
+    val picker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            MediaFiles.copyImage(context, uri, "playlist-${playlist.id}")?.let { art = it }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Плейлист") },
+        text = {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    PlaylistArtwork(
+                        playlist = playlist.copy(artworkUri = art),
+                        modifier = Modifier.size(64.dp),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        TextButton(onClick = {
+                            picker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            )
+                        }) { Text("Выбрать иконку") }
+                        if (art != null) {
+                            TextButton(onClick = { art = null }) { Text("Убрать иконку") }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Название") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(name.trim().ifBlank { "Плейлист" }, art) },
+            ) { Text("Сохранить") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+    )
+}

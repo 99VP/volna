@@ -14,9 +14,8 @@ val keystoreProps = Properties().apply {
 }
 val hasReleaseKeystore = !keystoreProps.getProperty("storeFile").isNullOrBlank()
 
-// Идентификатор сборки в формате 1.1.N. N хранится в build-number.txt
-// и увеличивается при выпуске каждого нового APK.
-val buildId = "2.1.1"
+// Внутренний номер сборки: увеличивается на 1 при каждом выпуске.
+val buildId = rootProject.file("build-number.txt").readText().trim().ifBlank { "1" }
 
 
 android {
@@ -28,8 +27,8 @@ android {
         applicationId = "com.volna.player"
         minSdk = 29
         targetSdk = 35
-        versionCode = 301
-        versionName = "2.1"
+        versionCode = 10000 + (buildId.toIntOrNull() ?: 0)
+        versionName = "1.0.0"
         buildConfigField("String", "BUILD_ID", "\"$buildId\"")
         vectorDrawables { useSupportLibrary = true }
 
@@ -138,6 +137,7 @@ dependencies {
     implementation("androidx.media3:media3-datasource-okhttp:$media3")
     implementation("androidx.media3:media3-session:$media3")
     implementation("androidx.media3:media3-ui:$media3")
+    implementation("androidx.media3:media3-transformer:$media3")
 
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("androidx.media:media:1.7.0")

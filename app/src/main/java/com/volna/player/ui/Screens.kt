@@ -104,7 +104,10 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -134,6 +137,7 @@ import com.volna.player.player.TrendFolder
 import com.volna.player.ui.theme.VolnaPalette
 import com.volna.player.ui.theme.VolnaPalettes
 import com.volna.player.ui.theme.ThemeReveal
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.roundToInt
@@ -148,6 +152,14 @@ fun SearchOverlay(vm: PlayerViewModel, onDismiss: () -> Unit, onPlayed: () -> Un
     val results by vm.searchResults.collectAsState()
     val searching by vm.searching.collectAsState()
     val error by vm.searchError.collectAsState()
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(Unit) {
+        delay(120)
+        runCatching { focusRequester.requestFocus() }
+        keyboard?.show()
+    }
 
     fun doSearch() {
         val q = query.trim()
@@ -183,7 +195,7 @@ fun SearchOverlay(vm: PlayerViewModel, onDismiss: () -> Unit, onPlayed: () -> Un
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { doSearch() }),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).focusRequester(focusRequester),
                         decorationBox = { inner ->
                             Box(
                                 Modifier
@@ -373,27 +385,8 @@ fun LibraryScreen(vm: PlayerViewModel) {
     }
 
     var menuTrack by remember { mutableStateOf<Track?>(null) }
-    val deleteLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartIntentSenderForResult(),
-    ) { res ->
-        if (res.resultCode == android.app.Activity.RESULT_OK) vm.loadLocal()
-    }
     fun deleteLocal(track: Track) {
-        val uri = track.localUri?.let { android.net.Uri.parse(it) } ?: return
-        runCatching {
-            if (Build.VERSION.SDK_INT >= 30) {
-                val pi = android.provider.MediaStore.createDeleteRequest(
-                    context.contentResolver,
-                    listOf(uri),
-                )
-                deleteLauncher.launch(
-                    androidx.activity.result.IntentSenderRequest.Builder(pi.intentSender).build(),
-                )
-            } else {
-                context.contentResolver.delete(uri, null, null)
-                vm.loadLocal()
-            }
-        }
+        vm.hideLocal(track)
     }
 
     LazyColumn(Modifier.fillMaxSize()) {
@@ -807,9 +800,8 @@ fun PlayerScreen(vm: PlayerViewModel) {
     val favorites by vm.favorites.collectAsState()
     val playlists by vm.playlists.collectAsState()
     val artworkScale by SettingsStore.artworkScale.collectAsState()
-    val context = LocalContext.current
-    val downloadProgress by vm.downloadProgress.collectAsState()
-    val downloadStatus by vm.downloadStatus.collectAsState()
+    val downloaded by vm.downloaded.collectAsState()
+    val downloadTrackId by vm.downloadTrackId.collectAsState()
     val playerError by vm.playerError.collectAsState()
     val lyrics by vm.lyrics.collectAsState()
     val lyricsLoading by vm.lyricsLoading.collectAsState()
@@ -818,6 +810,12 @@ fun PlayerScreen(vm: PlayerViewModel) {
 
     val current = now?.let { vm.currentTrack() }
     val isFav = current != null && favorites.any { LibraryStore.sameTrack(it, current) }
+    val isDownloaded = current != null &&
+        downloaded.containsKey(current.pageUrl ?: current.streamUrl ?: current.id)
+    val downloading = current != null && downloadTrackId == current.id
+    val inAnyPlaylist = current != null && playlists.any { p ->
+        p.tracks.any { LibraryStore.sameTrack(it, current) }
+    }
     var addTrack by remember { mutableStateOf<Track?>(null) }
 
     var collapsed by remember { mutableStateOf(false) }
@@ -878,22 +876,6 @@ fun PlayerScreen(vm: PlayerViewModel) {
             )
         }
 
-        downloadProgress?.let { dp ->
-            LinearProgressIndicator(
-                progress = { dp },
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            )
-        }
-        downloadStatus?.let { status ->
-            Text(
-                status,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                textAlign = TextAlign.Center,
-            )
-        }
-
         AnimatedVisibility(
             visible = !collapsed,
             enter = expandVertically(animationSpec = tween(420)) + fadeIn(animationSpec = tween(420)),
@@ -904,14 +886,14 @@ fun PlayerScreen(vm: PlayerViewModel) {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 val artFraction = (0.5f * artworkScale).coerceIn(0.3f, 0.75f)
-                    VolnaArtwork(
-                        model = now?.artworkUri,
-                        isLocal = current?.isLocal == true,
-                        modifier = Modifier
-                            .fillMaxWidth(artFraction)
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(20.dp)),
-                    )
+                VolnaArtwork(
+                    model = now?.artworkUri,
+                    isLocal = current?.isLocal == true,
+                    modifier = Modifier
+                        .fillMaxWidth(artFraction)
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(20.dp)),
+                )
                 Spacer(Modifier.height(10.dp))
                 MarqueeTitle(
                     text = now?.title ?: "Ничего не играет",
@@ -938,81 +920,34 @@ fun PlayerScreen(vm: PlayerViewModel) {
 
                 Row(
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = { current?.let { vm.toggleFavorite(it) } }, enabled = current != null) {
-                        Icon(
-                            painterResource(if (isFav) R.drawable.ic_favorite else R.drawable.ic_favorite_border),
-                            contentDescription = "В избранное",
-                            modifier = Modifier.size(22.dp),
-                            tint = if (isFav) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
-                    }
-                    TextButton(onClick = { vm.addSimilarNow() }, enabled = current != null) {
-                        Text("Похожие", style = MaterialTheme.typography.labelLarge)
-                    }
-                    IconButton(onClick = { current?.let { vm.toggleDislike(it) } }, enabled = current != null) {
-                        val dis = current != null && vm.isDisliked(current)
-                        Icon(
-                            painterResource(R.drawable.ic_dislike),
-                            contentDescription = "Не нравится",
-                            modifier = Modifier.size(22.dp),
-                            tint = if (dis) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
-                    }
-                }
-                Row(
-                    Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = { addTrack = current }, enabled = current != null) {
-                        Icon(
-                            painterResource(R.drawable.ic_queue_add),
-                            contentDescription = "В плейлист",
-                            modifier = Modifier.size(22.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(onClick = { vm.downloadCurrent() }, enabled = current != null) {
-                        Icon(
-                            painterResource(R.drawable.ic_download),
-                            contentDescription = "Скачать",
-                            modifier = Modifier.size(22.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            val url = current?.pageUrl
-                            if (!url.isNullOrBlank()) {
-                                runCatching {
-                                    val send = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, url)
-                                    }
-                                    context.startActivity(Intent.createChooser(send, "Поделиться"))
-                                }
-                            }
-                        },
-                        enabled = current?.pageUrl != null,
-                    ) {
-                        Icon(
-                            painterResource(R.drawable.ic_share),
-                            contentDescription = "Поделиться",
-                            modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    AnimatedLikeButton(
+                        isFavorite = isFav,
+                        enabled = current != null,
+                        onClick = { current?.let { vm.toggleFavorite(it) } },
+                    )
+                    AnimatedDislikeButton(
+                        disliked = current != null && vm.isDisliked(current),
+                        enabled = current != null,
+                        onClick = { current?.let { vm.toggleDislike(it) } },
+                    )
+                    SimilarButton(
+                        enabled = current != null,
+                        onClick = { vm.addSimilarNow() },
+                    )
+                    AnimatedPlaylistButton(
+                        added = inAnyPlaylist,
+                        enabled = current != null,
+                        onClick = { addTrack = current },
+                    )
+                    AnimatedDownloadButton(
+                        downloading = downloading,
+                        downloaded = isDownloaded,
+                        enabled = current != null,
+                        onClick = { vm.downloadCurrent() },
+                    )
                 }
 
                 WaveSeekBar(position, duration, { vm.seekTo(it) })
@@ -1031,12 +966,22 @@ fun PlayerScreen(vm: PlayerViewModel) {
         ) {
             Column(Modifier.fillMaxWidth().then(swipe)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    AnimatedLikeButton(
+                        isFavorite = isFav,
+                        enabled = current != null,
+                        onClick = { current?.let { vm.toggleFavorite(it) } },
+                    )
+                    AnimatedDislikeButton(
+                        disliked = current != null && vm.isDisliked(current),
+                        enabled = current != null,
+                        onClick = { current?.let { vm.toggleDislike(it) } },
+                    )
                     VolnaArtwork(
                         model = now?.artworkUri,
                         isLocal = current?.isLocal == true,
                         modifier = Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)),
                     )
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
                             now?.title ?: "Ничего не играет",
@@ -1050,6 +995,17 @@ fun PlayerScreen(vm: PlayerViewModel) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    AnimatedDownloadButton(
+                        downloading = downloading,
+                        downloaded = isDownloaded,
+                        enabled = current != null,
+                        onClick = { vm.downloadCurrent() },
+                    )
+                    AnimatedPlaylistButton(
+                        added = inAnyPlaylist,
+                        enabled = current != null,
+                        onClick = { addTrack = current },
+                    )
                 }
                 WaveSeekBar(position, duration, { vm.seekTo(it) }, compact = true)
                 PlayerControls(vm, isPlaying, shuffle, repeat, compact = true)
@@ -1070,7 +1026,6 @@ fun PlayerScreen(vm: PlayerViewModel) {
                     isCurrent = index == currentIndex,
                     entry = entry,
                     onPlay = { vm.playQueueIndex(index) },
-                    onAddToPlaylist = { addTrack = vm.queueTrackAt(index) },
                     onRemove = { vm.removeFromQueue(index) },
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
@@ -1083,9 +1038,10 @@ fun PlayerScreen(vm: PlayerViewModel) {
             playlists = playlists,
             onDismiss = { addTrack = null },
             onCreate = { name -> vm.createPlaylist(name) },
-            onPick = { id ->
-                vm.addToPlaylist(id, track)
-                addTrack = null
+            onToggle = { id -> vm.toggleInPlaylist(id, track) },
+            contains = { id ->
+                playlists.firstOrNull { it.id == id }
+                    ?.tracks?.any { LibraryStore.sameTrack(it, track) } == true
             },
         )
     }
@@ -1161,13 +1117,10 @@ private fun PlayerControls(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (!compact) {
-            IconButton(onClick = { vm.toggleShuffle() }) {
-                Icon(
-                    painterResource(R.drawable.ic_shuffle),
-                    contentDescription = "Перемешать",
-                    tint = if (shuffle) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            AnimatedShuffleButton(
+                active = shuffle,
+                onClick = { vm.toggleShuffle() },
+            )
         }
         IconButton(onClick = { vm.previous() }) {
             Icon(painterResource(R.drawable.ic_prev), "Предыдущий", modifier = Modifier.size(34.dp))
@@ -1203,7 +1156,6 @@ private fun QueueRow(
     isCurrent: Boolean,
     entry: QueueEntry,
     onPlay: () -> Unit,
-    onAddToPlaylist: () -> Unit,
     onRemove: () -> Unit,
 ) {
     Row(
@@ -1236,14 +1188,6 @@ private fun QueueRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        }
-        IconButton(onClick = onAddToPlaylist) {
-            Icon(
-                painterResource(R.drawable.ic_queue_add),
-                contentDescription = "В плейлист",
-                modifier = Modifier.size(18.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
         IconButton(onClick = onRemove) {
             Icon(
@@ -1411,11 +1355,12 @@ private fun CurtainReveal(
 }
 
 @Composable
-private fun AddToPlaylistDialog(
+internal fun AddToPlaylistDialog(
     playlists: List<Playlist>,
     onDismiss: () -> Unit,
     onCreate: (String) -> Unit,
-    onPick: (String) -> Unit,
+    onToggle: (String) -> Unit,
+    contains: (String) -> Boolean,
 ) {
     var name by remember { mutableStateOf("") }
     AlertDialog(
@@ -1432,10 +1377,22 @@ private fun AddToPlaylistDialog(
                 } else {
                     LazyRow(Modifier.fillMaxWidth()) {
                         items(playlists) { playlist ->
+                            val selected = contains(playlist.id)
                             FilterChip(
-                                selected = false,
-                                onClick = { onPick(playlist.id) },
+                                selected = selected,
+                                onClick = { onToggle(playlist.id) },
                                 label = { Text(playlist.name) },
+                                leadingIcon = if (selected) {
+                                    {
+                                        Icon(
+                                            painterResource(R.drawable.ic_check),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
                                 modifier = Modifier.padding(end = 8.dp),
                             )
                         }
@@ -1493,6 +1450,7 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
     val updateReady by vm.updateReady.collectAsState()
     val updateDownloading by vm.updateDownloading.collectAsState()
     val updateError by vm.updateError.collectAsState()
+    val updateChecking by vm.updateChecking.collectAsState()
 
     var showMines by remember { mutableStateOf(false) }
     var showSudoku by remember { mutableStateOf(false) }
@@ -1501,8 +1459,13 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
     val cacheUsages = remember(cacheTick) { CacheManager.usages(context) }
     val cacheTotal = cacheUsages.sumOf { it.bytes }
     var showDiagnostics by remember { mutableStateOf(false) }
+    var showSafety by remember { mutableStateOf(false) }
     if (showDiagnostics) {
         DiagnosticsScreen(onBack = { showDiagnostics = false })
+        return
+    }
+    if (showSafety) {
+        SafetyScreen(onBack = { showSafety = false })
         return
     }
     if (showMines) {
@@ -1545,162 +1508,202 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
                 ) {
                     SectionTitle("Тема")
                     Column(Modifier.fillMaxWidth()) {
-                        VolnaPalettes.chunked(5).forEach { row ->
-                            Row(Modifier.fillMaxWidth()) {
-                                row.forEach { palette ->
-                                    ThemeChip(
-                                        palette = palette,
-                                        selected = palette.id == theme,
-                                        onClick = { SettingsStore.setTheme(palette.id) },
-                                        modifier = Modifier.weight(1f).aspectRatio(1f).padding(4.dp),
-                                    )
-                                }
+                        val pairNames = listOf("Холодная", "Тёплая", "Зелёная", "Розовая", "Лиловая")
+                        Text(
+                            "Тёмные",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(Modifier.fillMaxWidth()) {
+                            VolnaPalettes.take(5).forEach { palette ->
+                                ThemeChip(
+                                    palette = palette,
+                                    selected = palette.id == theme,
+                                    onClick = { SettingsStore.setTheme(palette.id) },
+                                    modifier = Modifier.weight(1f).aspectRatio(1f).padding(4.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            "Светлые",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(Modifier.fillMaxWidth()) {
+                            VolnaPalettes.drop(5).forEach { palette ->
+                                ThemeChip(
+                                    palette = palette,
+                                    selected = palette.id == theme,
+                                    onClick = { SettingsStore.setTheme(palette.id) },
+                                    modifier = Modifier.weight(1f).aspectRatio(1f).padding(4.dp),
+                                )
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth()) {
+                            pairNames.forEach { name ->
+                                Text(
+                                    name,
+                                    modifier = Modifier.weight(1f),
+                                    textAlign = TextAlign.Center,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
                             }
                         }
                         Text(
                             VolnaPalettes.firstOrNull { it.id == theme }?.name.orEmpty(),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 6.dp),
                         )
                     }
 
-                    SectionTitle("Сеть")
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("YouTube без VPN", style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                when (bypassState) {
-                                    BypassState.READY -> "Работает"
-                                    BypassState.STARTING -> "Запуск…"
-                                    BypassState.DIRECT -> "Не требуется: сеть не блокирует"
-                                    BypassState.VPN_ACTIVE -> "Не работает"
-                                    BypassState.FAILED -> "Не удалось"
-                                    BypassState.DISABLED -> "Выключено"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = when (bypassState) {
-                                    BypassState.READY, BypassState.DIRECT -> MaterialTheme.colorScheme.primary
-                                    BypassState.FAILED -> MaterialTheme.colorScheme.error
-                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                },
+                    val bypassText = when (bypassState) {
+                        BypassState.READY -> "Работает"
+                        BypassState.STARTING -> "Запуск…"
+                        BypassState.DIRECT -> "Не требуется"
+                        BypassState.VPN_ACTIVE -> "Не работает"
+                        BypassState.FAILED -> "Не удалось"
+                        BypassState.DISABLED -> "Выключено"
+                    }
+                    ExpandableSection(
+                        title = "Сеть",
+                        summary = "YouTube без VPN: $bypassText",
+                    ) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("YouTube без VPN", style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    bypassText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = when (bypassState) {
+                                        BypassState.READY, BypassState.DIRECT -> MaterialTheme.colorScheme.primary
+                                        BypassState.FAILED -> MaterialTheme.colorScheme.error
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                            }
+                            Switch(
+                                checked = bypass,
+                                onCheckedChange = { ProxyRuntime.setEnabled(context, it) },
+                                enabled = bypassState != BypassState.VPN_ACTIVE,
                             )
                         }
-                        Switch(
-                            checked = bypass,
-                            onCheckedChange = { ProxyRuntime.setEnabled(context, it) },
-                            enabled = bypassState != BypassState.VPN_ACTIVE,
-                        )
-                    }
-                    if (bypassState != BypassState.VPN_ACTIVE) {
-                        TextButton(onClick = { ProxyRuntime.retry(context) }) { Text("Проверить") }
-                    }
-                    OutlinedTextField(
-                        value = externalProxy,
-                        onValueChange = { SettingsStore.setProxy(it) },
-                        modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("host:port") },
-                        singleLine = true,
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "SOCKS5 или HTTP",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = { XrayCore.stop(context) }) {
-                            Text("Обход без VPN")
+                        if (bypassState != BypassState.VPN_ACTIVE) {
+                            TextButton(onClick = { ProxyRuntime.retry(context) }) { Text("Проверить") }
                         }
-                    }
-
-                    SectionTitle("VLESS (Xray)")
-                    if (!XrayCore.isSupported) {
-                        Text(
-                            "Встроенный Xray работает только на 64-битных ARM-устройствах.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
                         OutlinedTextField(
-                            value = xrayInput,
-                            onValueChange = { xrayInput = it },
+                            value = externalProxy,
+                            onValueChange = { SettingsStore.setProxy(it) },
                             modifier = Modifier.fillMaxWidth(),
-                            placeholder = { Text("Ссылка или подписка") },
-                            maxLines = 3,
+                            placeholder = { Text("host:port") },
+                            singleLine = true,
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Button(
-                                onClick = {
-                                    val link = xrayInput.trim()
-                                    SettingsStore.setXray(link, true)
-                                    XrayCore.start(context, link)
-                                },
-                                enabled = xrayInput.trim().let {
-                                    it.startsWith("vless://") ||
-                                        it.startsWith("vpn://") ||
-                                        it.startsWith("http://") ||
-                                        it.startsWith("https://")
-                                },
-                            ) { Text("Подключить") }
-                            TextButton(onClick = {
-                                val cm = context.getSystemService(
-                                    android.content.ClipboardManager::class.java,
-                                )
-                                val pasted = cm?.primaryClip?.getItemAt(0)
-                                    ?.coerceToText(context)?.toString().orEmpty()
-                                if (pasted.startsWith("vless://")) xrayInput = pasted.trim()
-                            }) { Text("Вставить") }
-                            TextButton(onClick = { XrayCore.stop(context) }) { Text("Отключить") }
-                        }
-                        Text(
-                            when (xrayState) {
-                                XrayCore.State.RUNNING -> "VLESS: работает"
-                                XrayCore.State.STARTING -> "VLESS: запуск…"
-                                XrayCore.State.FAILED -> "VLESS: ошибка"
-                                XrayCore.State.IDLE -> "VLESS: выключен"
-                            } + if (xrayEnabled && xrayState == XrayCore.State.IDLE) {
-                                " (автозапуск включён)"
-                            } else {
-                                ""
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (xrayState == XrayCore.State.RUNNING) {
-                                MaterialTheme.colorScheme.primary
-                            } else if (xrayState == XrayCore.State.FAILED) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
-                        if (xrayDetail.isNotBlank()) {
                             Text(
-                                xrayDetail,
+                                "SOCKS5 или HTTP",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
                             )
-                        }
-                        val visibleLog = xrayLog.takeLast(5)
-                        if (visibleLog.isNotEmpty()) {
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .background(
-                                        MaterialTheme.colorScheme.surfaceVariant,
-                                        RoundedCornerShape(8.dp),
-                                    )
-                                    .padding(8.dp),
-                            ) {
-                                visibleLog.forEach { line ->
-                                    Text(
-                                        line,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
+                            TextButton(onClick = { XrayCore.stop(context) }) {
+                                Text("Обход без VPN")
                             }
                         }
 
+                        Text(
+                            "VLESS",
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
+                        )
+                        if (!XrayCore.isSupported) {
+                            Text(
+                                "Встроенный Xray работает только на 64-битных ARM-устройствах.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            OutlinedTextField(
+                                value = xrayInput,
+                                onValueChange = { xrayInput = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                placeholder = { Text("Ссылка или подписка") },
+                                maxLines = 3,
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Button(
+                                    onClick = {
+                                        val link = xrayInput.trim()
+                                        SettingsStore.setXray(link, true)
+                                        XrayCore.start(context, link)
+                                    },
+                                    enabled = xrayInput.trim().let {
+                                        it.startsWith("vless://") ||
+                                            it.startsWith("vpn://") ||
+                                            it.startsWith("http://") ||
+                                            it.startsWith("https://")
+                                    },
+                                ) { Text("Подключить") }
+                                TextButton(onClick = {
+                                    val cm = context.getSystemService(
+                                        android.content.ClipboardManager::class.java,
+                                    )
+                                    val pasted = cm?.primaryClip?.getItemAt(0)
+                                        ?.coerceToText(context)?.toString().orEmpty()
+                                    if (pasted.startsWith("vless://")) xrayInput = pasted.trim()
+                                }) { Text("Вставить") }
+                                TextButton(onClick = { XrayCore.stop(context) }) { Text("Отключить") }
+                            }
+                            Text(
+                                when (xrayState) {
+                                    XrayCore.State.RUNNING -> "VLESS: работает"
+                                    XrayCore.State.STARTING -> "VLESS: запуск…"
+                                    XrayCore.State.FAILED -> "VLESS: ошибка"
+                                    XrayCore.State.IDLE -> "VLESS: выключен"
+                                } + if (xrayEnabled && xrayState == XrayCore.State.IDLE) {
+                                    " (автозапуск включён)"
+                                } else {
+                                    ""
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (xrayState == XrayCore.State.RUNNING) {
+                                    MaterialTheme.colorScheme.primary
+                                } else if (xrayState == XrayCore.State.FAILED) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                            if (xrayDetail.isNotBlank()) {
+                                Text(
+                                    xrayDetail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            val visibleLog = xrayLog.takeLast(5)
+                            if (visibleLog.isNotEmpty()) {
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .background(
+                                            MaterialTheme.colorScheme.surfaceVariant,
+                                            RoundedCornerShape(8.dp),
+                                        )
+                                        .padding(8.dp),
+                                ) {
+                                    visibleLog.forEach { line ->
+                                        Text(
+                                            line,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     SectionTitle("Размер обложки")
@@ -1723,11 +1726,17 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
                         }
                     }
 
-                    updateInfo?.let { info ->
-                        SectionTitle("Обновление")
+                    SectionTitle("Обновление")
+                    Text(
+                        "Версия ${BuildConfig.VERSION_NAME.substringBefore('.')}",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    val info = updateInfo
+                    if (info != null) {
                         Text(
-                            "Доступно обновление ${BuildConfig.BUILD_ID} → ${info.buildId.ifBlank { info.version }}",
-                            style = MaterialTheme.typography.bodyLarge,
+                            "Доступно ${info.version.ifBlank { "обновление" }}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                         if (updateDownloading) {
                             val p = updateProgress
@@ -1754,61 +1763,74 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
                             ) {
                                 Text(
                                     when {
-                                        updateReady -> "Установить обновление"
+                                        updateReady -> "Установить"
                                         updateDownloading -> "Скачивается…"
                                         info.apkUrl == null -> "Открыть GitHub"
-                                        else -> "Скачать обновление"
+                                        else -> "Скачать"
                                     },
                                 )
                             }
                             TextButton(onClick = { vm.openUpdateRelease() }) { Text("На GitHub") }
                         }
-                        updateError?.let {
-                            Text(
-                                it,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
+                    } else {
+                        Text(
+                            if (updateChecking) "Проверяю…" else "У вас последняя версия",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
-
-                    SectionTitle("Данные")
-                    Text(
-                        "Кэш: ${CacheManager.format(cacheTotal)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Column {
-                        cacheUsages.filter { it.bytes > 0 }.forEach { usage ->
-                            Text(
-                                "${usage.label}: ${CacheManager.format(usage.bytes)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    OutlinedButton(onClick = {
-                        val freed = CacheManager.clearRuntime(context)
-                        vm.clearCaches()
-                        scope.launch {
-                            context.imageLoader.memoryCache?.clear()
-                            context.imageLoader.diskCache?.clear()
-                        }
-                        cacheTick++
-                        cacheMessage = "Очищено ${CacheManager.format(freed)}"
-                    }) { Text("Очистить кэш") }
-                    cacheMessage?.let {
+                    TextButton(
+                        onClick = { vm.checkForUpdates(force = true) },
+                        enabled = !updateChecking,
+                    ) { Text("Проверить обновления") }
+                    updateError?.let {
                         Text(
                             it,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = MaterialTheme.colorScheme.error,
                         )
+                    }
+
+                    ExpandableSection(
+                        title = "Данные",
+                        summary = "Кэш: ${CacheManager.format(cacheTotal)}",
+                    ) {
+                        Column {
+                            cacheUsages.forEach { usage ->
+                                Text(
+                                    "${usage.label}: ${CacheManager.format(usage.bytes)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(onClick = {
+                            val freed = CacheManager.clearRuntime(context)
+                            vm.clearCaches()
+                            scope.launch {
+                                context.imageLoader.memoryCache?.clear()
+                                context.imageLoader.diskCache?.clear()
+                            }
+                            cacheTick++
+                            cacheMessage = "Очищено ${CacheManager.format(freed)}"
+                        }) { Text("Очистить кэш") }
+                        cacheMessage?.let {
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(onClick = { showDiagnostics = true }) { Text("Диагностика") }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = { showSafety = true }) { Text("Play Protect") }
 
                     Spacer(Modifier.height(28.dp))
                     Text(
-                        "Версия ${BuildConfig.VERSION_NAME} · ${BuildConfig.BUILD_ID}",
+                        "Версия ${BuildConfig.VERSION_NAME.substringBefore('.')}",
                         modifier = Modifier.fillMaxWidth(),
                         textAlign = TextAlign.End,
                         style = MaterialTheme.typography.bodySmall,

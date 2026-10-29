@@ -30,6 +30,16 @@ object TrackMediaItem {
             .setMediaId(track.id)
             .setUri(uriFor(track))
             .setMediaMetadata(metadata)
+            .apply {
+                if (track.isLocal && (track.trimStartMs > 0L || track.trimEndMs > 0L)) {
+                    val clip = MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(track.trimStartMs.coerceAtLeast(0L))
+                    if (track.trimEndMs > track.trimStartMs) {
+                        clip.setEndPositionMs(track.trimEndMs)
+                    }
+                    setClippingConfiguration(clip.build())
+                }
+            }
             .build()
     }
 }

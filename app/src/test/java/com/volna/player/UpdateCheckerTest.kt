@@ -9,9 +9,9 @@ class UpdateCheckerTest {
 
     @Test
     fun versionComparison() {
-        // BuildConfig.VERSION_NAME is 2.1 in this release.
-        assertFalse(UpdateChecker.isNewer("2.0.9"))
-        assertFalse(UpdateChecker.isNewer("2.1"))
-        assertTrue(UpdateChecker.isNewer("2.1.1"))
+        assertFalse(UpdateChecker.isNewer("0.9.9"))
+        assertFalse(UpdateChecker.isNewer("1.0.0"))
+        assertTrue(UpdateChecker.isNewer("1.0.1"))
+        assertTrue(UpdateChecker.isNewer("1.1.0"))
     }
 }

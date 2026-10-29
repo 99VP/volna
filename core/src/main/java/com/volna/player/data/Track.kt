@@ -22,6 +22,9 @@ data class Track(
     /** Прямой аудиопоток (если уже известен). */
     val streamUrl: String? = null,
     val mimeType: String? = null,
+    /** Обрезка локального трека: 0 — от начала, 0 в end — до конца. */
+    val trimStartMs: Long = 0L,
+    val trimEndMs: Long = 0L,
 ) {
     val isLocal: Boolean get() = localUri != null
     val subtitle: String get() = artist.ifBlank { album }

@@ -118,7 +118,6 @@ fun VolnaTheme(content: @Composable () -> Unit) {
         // Повторное нажатие той же темы не запускает ещё одну волну.
         if (themeId == lastWaveTheme) return@LaunchedEffect
         lastWaveTheme = themeId
-        if (waves.size >= 4) waves.removeAt(0)
         waves.add(
             ThemeWave(
                 startNanos = System.nanoTime(),
@@ -136,11 +135,17 @@ fun VolnaTheme(content: @Composable () -> Unit) {
         while (true) {
             withFrameNanos { frameNanos = it }
             val now = System.nanoTime()
-            if (waves.all { now - it.startNanos >= WAVE_NANOS }) {
-                basePalette = waves.last().to
-                waves.clear()
-                break
+            // Фиксируем только те волны, которые уже полностью накрыли экран.
+            // Незавершённые не удаляем: иначе при быстрых нажатиях цвет прыгает.
+            var lastFull = -1
+            for (i in waves.indices) {
+                if (now - waves[i].startNanos >= WAVE_NANOS) lastFull = i
             }
+            if (lastFull >= 0) {
+                basePalette = waves[lastFull].to
+                repeat(lastFull + 1) { waves.removeAt(0) }
+            }
+            if (waves.isEmpty()) break
         }
     }
 

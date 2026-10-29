@@ -129,20 +129,19 @@ object UpdateChecker {
         }
     }
 
-    /** Нужно ли предлагать обновление: новая версия или другая сборка 1.1. */
+    /**
+     * Обновление определяется внутренним номером сборки из строки `Build: N`
+     * в описании релиза. Версия и тег нужны только для людей.
+     */
     private fun needsUpdate(info: UpdateInfo): Boolean {
-        val cmp = compare(info.version, BuildConfig.VERSION_NAME)
-        if (cmp < 0) return false
-        if (cmp > 0) return true
         val remoteN = buildNumber(info.buildId)
         val localN = buildNumber(BuildConfig.BUILD_ID)
         if (remoteN != null && localN != null) return remoteN > localN
-        val remote = info.buildId.ifBlank { info.version }
-        return remote != BuildConfig.BUILD_ID
+        return compare(info.version, BuildConfig.VERSION_NAME) > 0
     }
 
     private fun buildNumber(id: String): Int? =
-        Regex("^\\d+\\.\\d+\\.(\\d+)$").find(id)?.groupValues?.get(1)?.toIntOrNull()
+        Regex("\\d+").find(id)?.value?.toIntOrNull()
 
     /** Простое сравнение версий вида 1.1 / 1.2.3. */
     fun isNewer(candidate: String): Boolean = compare(candidate, BuildConfig.VERSION_NAME) > 0

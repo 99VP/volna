@@ -4,6 +4,7 @@ package com.volna.player.ui
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.os.Build
@@ -70,6 +71,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -86,7 +88,10 @@ import com.volna.player.player.PlayerViewModel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-private const val PLAYER_PAGE = 3
+private const val FILES_PAGE = 0
+private const val WAVE_PAGE = 1
+private const val PLAYER_PAGE = 2
+private const val TRENDS_PAGE = 3
 private const val WATCH_PAGE = 4
 
 /** Ссылка на видео из volna://watch. */
@@ -104,12 +109,15 @@ fun VolnaRoot(
     val context = LocalContext.current
     var showSearch by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var playlistDetail by remember { mutableStateOf<String?>(null) }
+    var miniAddTrack by remember { mutableStateOf<com.volna.player.data.Track?>(null) }
     var watchFullscreenMode by remember { mutableStateOf(WatchFullscreenMode.NORMAL) }
     val watchFullscreen = watchFullscreenMode != WatchFullscreenMode.NORMAL
     val toastMsg by vm.toast.collectAsState()
     val updateInfo by vm.updateInfo.collectAsState()
     val updateProgress by vm.updateProgress.collectAsState()
     val updateDismissed by vm.updateDismissed.collectAsState()
+    val playlists by vm.playlists.collectAsState()
 
     val pagerState = rememberPagerState(initialPage = PLAYER_PAGE) { 5 }
     val scope = rememberCoroutineScope()
@@ -222,36 +230,71 @@ fun VolnaRoot(
                 Scaffold(
                     containerColor = MaterialTheme.colorScheme.background,
                     bottomBar = {
-                        if (!watchFullscreen) {
+                        if (!watchFullscreen && playlistDetail == null) {
                             Column {
-                                MiniPlayer(vm) {
-                                    scope.launch { pagerState.scrollToPage(PLAYER_PAGE) }
-                                }
-                                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                                MiniPlayer(
+                                    vm = vm,
+                                    onExpand = {
+                                        scope.launch { pagerState.scrollToPage(PLAYER_PAGE) }
+                                    },
+                                    onAddToPlaylist = { miniAddTrack = it },
+                                )
+                                NavigationBar(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    tonalElevation = 0.dp,
+                                ) {
                                     val page = pagerState.currentPage
-                                    NavigationBarItem(
-                                        selected = page == 0,
-                                        onClick = { scope.launch { pagerState.scrollToPage(0) } },
-                                        icon = { Icon(painterResource(R.drawable.ic_library), null) },
-                                        label = { Text("Файлы", maxLines = 1) },
+                                    val labelStyle = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 10.sp,
+                                        letterSpacing = 0.sp,
                                     )
                                     NavigationBarItem(
-                                        selected = page == 1,
-                                        onClick = { scope.launch { pagerState.scrollToPage(1) } },
-                                        icon = { Icon(painterResource(R.drawable.ic_trending), null) },
-                                        label = { Text("Тренды") },
+                                        selected = page == FILES_PAGE,
+                                        onClick = { scope.launch { pagerState.scrollToPage(FILES_PAGE) } },
+                                        icon = {
+                                            Icon(
+                                                painterResource(R.drawable.ic_library),
+                                                null,
+                                                modifier = Modifier.size(22.dp),
+                                            )
+                                        },
+                                        label = { Text("Файлы", maxLines = 1, softWrap = false, style = labelStyle) },
                                     )
                                     NavigationBarItem(
-                                        selected = page == 2,
-                                        onClick = { scope.launch { pagerState.scrollToPage(2) } },
-                                        icon = { Icon(painterResource(R.drawable.ic_wave), null) },
-                                        label = { Text("Волна") },
+                                        selected = page == WAVE_PAGE,
+                                        onClick = { scope.launch { pagerState.scrollToPage(WAVE_PAGE) } },
+                                        icon = {
+                                            Icon(
+                                                painterResource(R.drawable.ic_wave),
+                                                null,
+                                                modifier = Modifier.size(22.dp),
+                                            )
+                                        },
+                                        label = { Text("Волна", maxLines = 1, softWrap = false, style = labelStyle) },
                                     )
                                     NavigationBarItem(
                                         selected = page == PLAYER_PAGE || page == WATCH_PAGE,
                                         onClick = { scope.launch { pagerState.scrollToPage(PLAYER_PAGE) } },
-                                        icon = { Icon(painterResource(R.drawable.ic_play), null) },
-                                        label = { Text("Плеер") },
+                                        icon = {
+                                            Icon(
+                                                painterResource(R.drawable.ic_play),
+                                                null,
+                                                modifier = Modifier.size(22.dp),
+                                            )
+                                        },
+                                        label = { Text("Плеер", maxLines = 1, softWrap = false, style = labelStyle) },
+                                    )
+                                    NavigationBarItem(
+                                        selected = page == TRENDS_PAGE,
+                                        onClick = { scope.launch { pagerState.scrollToPage(TRENDS_PAGE) } },
+                                        icon = {
+                                            Icon(
+                                                painterResource(R.drawable.ic_trending),
+                                                null,
+                                                modifier = Modifier.size(22.dp),
+                                            )
+                                        },
+                                        label = { Text("Тренды", maxLines = 1, softWrap = false, style = labelStyle) },
                                     )
                                     NavigationBarItem(
                                         selected = showSettings,
@@ -260,9 +303,9 @@ fun VolnaRoot(
                                             Icon(
                                                 painterResource(R.drawable.ic_settings),
                                                 contentDescription = "Настройки",
-                                                modifier = Modifier.size(28.dp),
+                                                modifier = Modifier.size(22.dp),
                                                 tint = if (showSettings) {
-                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                                                    MaterialTheme.colorScheme.primary
                                                 } else {
                                                     MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                                                 },
@@ -273,9 +316,9 @@ fun VolnaRoot(
                                                 "Настройки",
                                                 maxLines = 1,
                                                 softWrap = false,
-                                                style = MaterialTheme.typography.labelSmall,
+                                                style = labelStyle,
                                                 color = if (showSettings) {
-                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                                                    MaterialTheme.colorScheme.primary
                                                 } else {
                                                     MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                                                 },
@@ -288,7 +331,7 @@ fun VolnaRoot(
                     },
                 ) { padding ->
                     Column(Modifier.padding(padding).fillMaxSize()) {
-                        if (!watchFullscreen) {
+                        if (!watchFullscreen && playlistDetail == null) {
                             Header(
                                 showBack = pagerState.currentPage != PLAYER_PAGE,
                                 onBack = { scope.launch { pagerState.scrollToPage(PLAYER_PAGE) } },
@@ -296,6 +339,20 @@ fun VolnaRoot(
                                 onWatch = {
                                     showSearch = false
                                     scope.launch { pagerState.scrollToPage(WATCH_PAGE) }
+                                },
+                                onShare = {
+                                    val url = vm.currentTrack()?.pageUrl
+                                    if (url.isNullOrBlank()) {
+                                        Toast.makeText(context, "Нечем поделиться", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        runCatching {
+                                            val send = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, url)
+                                            }
+                                            context.startActivity(Intent.createChooser(send, "Поделиться"))
+                                        }
+                                    }
                                 },
                                 isWatch = pagerState.currentPage == WATCH_PAGE,
                             )
@@ -313,12 +370,25 @@ fun VolnaRoot(
                         HorizontalPager(
                             state = pagerState,
                             modifier = Modifier.weight(1f),
+                            userScrollEnabled = playlistDetail == null,
                         ) { page ->
                             when (page) {
-                                0 -> PhoneScreen(vm)
-                                1 -> TrendingScreen(vm)
-                                2 -> WaveScreen(vm)
-                                3 -> PlayerScreen(vm)
+                                FILES_PAGE -> FilesScreen(
+                                    vm = vm,
+                                    active = pagerState.currentPage == FILES_PAGE,
+                                    onPlaylistDetail = { open, name ->
+                                        playlistDetail = if (open) name else null
+                                    },
+                                    onSearch = { showSearch = true },
+                                    onWatch = {
+                                        showSearch = false
+                                        playlistDetail = null
+                                        scope.launch { pagerState.scrollToPage(WATCH_PAGE) }
+                                    },
+                                )
+                                WAVE_PAGE -> WaveScreen(vm)
+                                PLAYER_PAGE -> PlayerScreen(vm)
+                                TRENDS_PAGE -> TrendingScreen(vm)
                                 WATCH_PAGE -> WatchScreen(
                                     vm = vm,
                                     fullscreenMode = watchFullscreenMode,
@@ -361,8 +431,22 @@ fun VolnaRoot(
                     vm = vm,
                     onDismiss = { showSearch = false },
                     onPlayed = {
+                        playlistDetail = null
                         scope.launch { pagerState.scrollToPage(PLAYER_PAGE) }
                         showSearch = false
+                    },
+                )
+            }
+
+            miniAddTrack?.let { track ->
+                AddToPlaylistDialog(
+                    playlists = playlists,
+                    onDismiss = { miniAddTrack = null },
+                    onCreate = { name -> vm.createPlaylist(name) },
+                    onToggle = { id -> vm.toggleInPlaylist(id, track) },
+                    contains = { id ->
+                        playlists.firstOrNull { it.id == id }
+                            ?.tracks?.any { com.volna.player.data.LibraryStore.sameTrack(it, track) } == true
                     },
                 )
             }
@@ -384,7 +468,7 @@ private fun UpdateBanner(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "Доступно обновление ${BuildConfig.BUILD_ID} → ${info.buildId.ifBlank { info.version }}",
+                        "Доступно обновление ${BuildConfig.VERSION_NAME} → ${info.version}",
                         style = MaterialTheme.typography.titleSmall,
                     )
                     Text(
@@ -418,6 +502,7 @@ private fun Header(
     showBack: Boolean,
     onBack: () -> Unit,
     onSearch: () -> Unit,
+    onShare: () -> Unit,
     onWatch: (() -> Unit)? = null,
     isWatch: Boolean = false,
 ) {
@@ -435,6 +520,9 @@ private fun Header(
             Spacer(Modifier.width(10.dp))
         }
         Text("Волна", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+        IconButton(onClick = onShare) {
+            Icon(painterResource(R.drawable.ic_share), contentDescription = "Поделиться")
+        }
         if (!isWatch) {
             onWatch?.let {
                 IconButton(onClick = it) {
@@ -449,26 +537,57 @@ private fun Header(
 }
 
 @Composable
-private fun MiniPlayer(vm: PlayerViewModel, onExpand: () -> Unit) {
+private fun MiniPlayer(
+    vm: PlayerViewModel,
+    onExpand: () -> Unit,
+    onAddToPlaylist: (com.volna.player.data.Track) -> Unit,
+) {
     val now by vm.now.collectAsState()
     val isPlaying by vm.isPlaying.collectAsState()
+    val favorites by vm.favorites.collectAsState()
+    val playlists by vm.playlists.collectAsState()
+    val downloaded by vm.downloaded.collectAsState()
+    val downloadTrackId by vm.downloadTrackId.collectAsState()
     val current = now ?: return
+    val track = vm.currentTrack()
+    val isFav = track != null && favorites.any { com.volna.player.data.LibraryStore.sameTrack(it, track) }
+    val disliked = track != null && vm.isDisliked(track)
+    val inPlaylist = track != null && playlists.any { p ->
+        p.tracks.any { com.volna.player.data.LibraryStore.sameTrack(it, track) }
+    }
+    val isDownloaded = track != null &&
+        downloaded.containsKey(track.pageUrl ?: track.streamUrl ?: track.id)
+    val downloading = track != null && downloadTrackId == track.id
 
     Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(60.dp)
+                .height(62.dp)
                 .clickable { onExpand() }
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            MiniAction(
+                icon = if (isFav) R.drawable.ic_favorite else R.drawable.ic_favorite_border,
+                contentDescription = "В избранное",
+                tint = if (isFav) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                enabled = track != null,
+                onClick = { track?.let { vm.toggleFavorite(it) } },
+            )
+            MiniAction(
+                icon = R.drawable.ic_dislike,
+                contentDescription = "Не нравится",
+                tint = if (disliked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                enabled = track != null,
+                onClick = { track?.let { vm.toggleDislike(it) } },
+            )
             VolnaArtwork(
                 model = current.artworkUri,
                 isLocal = current.isLocal,
-                modifier = Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)),
+                modifier = Modifier.size(38.dp).clip(RoundedCornerShape(9.dp)),
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
                 MarqueeTitle(
                     text = current.title,
@@ -476,22 +595,64 @@ private fun MiniPlayer(vm: PlayerViewModel, onExpand: () -> Unit) {
                     textAlign = TextAlign.Start,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (current.artist.isNotBlank()) {
-                    Text(
-                        current.artist,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Text(
+                    current.artist.ifBlank { "Без исполнителя" },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            IconButton(onClick = { vm.togglePlayPause() }) {
+            MiniAction(
+                icon = when {
+                    downloading -> R.drawable.ic_download
+                    isDownloaded -> R.drawable.ic_download_done
+                    else -> R.drawable.ic_download
+                },
+                contentDescription = "Скачать",
+                tint = if (isDownloaded) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                enabled = track != null,
+                onClick = { vm.downloadCurrent() },
+            )
+            MiniAction(
+                icon = if (inPlaylist) R.drawable.ic_check else R.drawable.ic_queue_add,
+                contentDescription = "В плейлист",
+                tint = if (inPlaylist) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                enabled = track != null,
+                onClick = { track?.let(onAddToPlaylist) },
+            )
+            IconButton(
+                onClick = { vm.togglePlayPause() },
+                modifier = Modifier.size(36.dp),
+            ) {
                 Icon(
                     painterResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
                     contentDescription = "Играть/пауза",
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun MiniAction(
+    icon: Int,
+    contentDescription: String,
+    tint: androidx.compose.ui.graphics.Color,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.size(32.dp),
+    ) {
+        Icon(
+            painterResource(icon),
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(17.dp),
+        )
     }
 }

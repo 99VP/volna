@@ -13,9 +13,11 @@ import androidx.media3.common.Timeline
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.media3.common.util.UnstableApi
+import com.volna.player.data.LocalEdit
 import com.volna.player.data.LocalLibrary
 import com.volna.player.data.LibraryStore
 import com.volna.player.data.LyricsRepository
+import com.volna.player.data.TrimExporter
 import com.volna.player.data.MeaningExtractor
 import com.volna.player.data.MusicFilter
 import com.volna.player.data.OnlineRepository
@@ -113,6 +115,18 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _loadingLocal = MutableStateFlow(false)
     val loadingLocal: StateFlow<Boolean> = _loadingLocal.asStateFlow()
+
+    private val _hiddenLocal = MutableStateFlow<List<Track>>(emptyList())
+    val hiddenLocal: StateFlow<List<Track>> = _hiddenLocal.asStateFlow()
+
+    private val _downloaded = MutableStateFlow<Map<String, String>>(emptyMap())
+    val downloaded: StateFlow<Map<String, String>> = _downloaded.asStateFlow()
+
+    private val _downloadTrackId = MutableStateFlow<String?>(null)
+    val downloadTrackId: StateFlow<String?> = _downloadTrackId.asStateFlow()
+
+    private val _exporting = MutableStateFlow(false)
+    val exporting: StateFlow<Boolean> = _exporting.asStateFlow()
 
     val trendFolders: List<TrendFolder> = listOf(
         TrendFolder("new", "Русские хиты", "то, что слушают"),
@@ -296,6 +310,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         _playlists.value = store.playlists()
         _history.value = store.history()
         _disliked.value = store.disliked()
+        _hiddenLocal.value = store.hiddenLocal()
+        _downloaded.value = store.downloaded()
         _updateDismissed.value = appContext.getSharedPreferences("volna_update", android.content.Context.MODE_PRIVATE)
             .getString("dismissed", null)
         _videoQueue.value = store.videoQueue()
@@ -683,8 +699,33 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         _playlists.value = store.removeFromPlaylist(id, track)
     }
 
+    fun toggleInPlaylist(id: String, track: Track) {
+        val had = _playlists.value.firstOrNull { it.id == id }
+            ?.tracks?.any { LibraryStore.sameTrack(it, track) } == true
+        _playlists.value = store.toggleInPlaylist(id, track)
+        if (!had) runCatching { store.bump(OnlineRepository.signature(track), 4) }
+    }
+
+    fun renamePlaylist(id: String, name: String) {
+        _playlists.value = store.renamePlaylist(id, name)
+    }
+
+    fun setPlaylistArtwork(id: String, uri: String?) {
+        _playlists.value = store.setPlaylistArtwork(id, uri)
+    }
+
     fun playPlaylist(playlist: Playlist) {
         if (playlist.tracks.isNotEmpty()) playTracks(playlist.tracks, 0)
+    }
+
+    fun isDownloaded(track: Track): Boolean =
+        _downloaded.value.containsKey(track.pageUrl ?: track.streamUrl ?: track.id)
+
+    fun currentInAnyPlaylist(): Boolean {
+        val current = currentTrack() ?: return false
+        return _playlists.value.any { p ->
+            p.tracks.any { LibraryStore.sameTrack(it, current) }
+        }
     }
 
     fun clearUserData() {
@@ -695,6 +736,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         _disliked.value = emptySet()
         _trendTracks.value = emptyMap()
         _wave.value = emptyList()
+        _hiddenLocal.value = emptyList()
+        _downloaded.value = emptyMap()
+        _localTracks.value = emptyList()
     }
 
     /** Очистить только кэши, не трогая избранное/плейлисты/историю. */
@@ -937,6 +981,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             _playlists.value = store.playlists()
             _history.value = store.history()
             _disliked.value = store.disliked()
+            _hiddenLocal.value = store.hiddenLocal()
+            _downloaded.value = store.downloaded()
         }
     }
 
@@ -1132,13 +1178,23 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { Toast.makeText(appContext, "Этот трек уже на телефоне", Toast.LENGTH_SHORT).show() }
             return
         }
+        if (_downloadTrackId.value != null) {
+            _toast.value = "Уже скачивается"
+            return
+        }
+        if (isDownloaded(track)) {
+            _toast.value = "Уже скачано"
+            return
+        }
         viewModelScope.launch {
+            _downloadTrackId.value = track.id
             _downloadProgress.value = 0f
             _downloadStatus.value = "Скачивание: ${track.title}"
             val result = runCatching {
                 TrackDownloader.download(appContext, track) { p -> _downloadProgress.value = p }
             }
             _downloadProgress.value = null
+            _downloadTrackId.value = null
             val msg = result.fold(
                 onSuccess = { "Скачано в Музыка/Волна: ${track.title}" },
                 onFailure = { "Не удалось скачать: ${it.message ?: it.javaClass.simpleName}" },
@@ -1146,6 +1202,21 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             _downloadStatus.value = msg
             runCatching {
                 Toast.makeText(appContext, msg, Toast.LENGTH_LONG).show()
+            }
+            result.onSuccess { uri ->
+                val artwork = runCatching {
+                    TrackDownloader.downloadArtwork(appContext, track.artworkUri, uri)
+                }.getOrNull()
+                store.saveLocalEdit(
+                    uri,
+                    LocalEdit(
+                        title = track.title,
+                        artist = track.artist,
+                        artworkUri = artwork,
+                    ),
+                )
+                _downloaded.value = store.markDownloaded(track, uri)
+                loadLocal()
             }
             if (result.isSuccess) {
                 delay(8000)
@@ -1187,12 +1258,117 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _loadingLocal.value = true
             try {
+                val edits = store.localEdits()
+                val hidden = _hiddenLocal.value.mapNotNull { it.localUri }.toSet()
                 _localTracks.value = LocalLibrary.load(appContext)
+                    .filter { track -> track.localUri?.let { it in hidden } != true }
+                    .map { track ->
+                        track.localUri?.let { edits[it] }
+                            ?.let { LocalLibrary.applyEdit(track, it) }
+                            ?: track
+                    }
             } catch (_: Exception) {
                 _localTracks.value = emptyList()
             } finally {
                 _loadingLocal.value = false
             }
+        }
+    }
+
+    fun hideLocal(track: Track) {
+        _hiddenLocal.value = store.hideLocal(track)
+        _localTracks.value = _localTracks.value.filterNot {
+            it.localUri != null && it.localUri == track.localUri
+        }
+        _toast.value = "Скрыто. Вернуть можно в «Скрытых»"
+    }
+
+    fun restoreLocal(track: Track) {
+        _hiddenLocal.value = store.restoreLocal(track)
+        loadLocal()
+    }
+
+    fun saveLocalEdit(
+        track: Track,
+        title: String,
+        artist: String,
+        artworkUri: String?,
+        trimStartMs: Long,
+        trimEndMs: Long,
+    ) {
+        val uri = track.localUri ?: return
+        val edit = LocalEdit(
+            title = title.trim(),
+            artist = artist.trim(),
+            artworkUri = artworkUri,
+            trimStartMs = trimStartMs.coerceAtLeast(0L),
+            trimEndMs = trimEndMs.coerceAtLeast(0L),
+        )
+        store.saveLocalEdit(uri, edit)
+        val edited = LocalLibrary.applyEdit(track, edit)
+        trackById[edited.id] = edited
+        _localTracks.value = _localTracks.value.map {
+            if (it.localUri == uri) edited else it
+        }
+        loadLocal()
+        _toast.value = "Сохранено"
+    }
+
+    fun createLocalCopy(
+        track: Track,
+        title: String,
+        artist: String,
+        artworkUri: String?,
+        trimStartMs: Long,
+        trimEndMs: Long,
+    ) {
+        if (_exporting.value) return
+        viewModelScope.launch {
+            _exporting.value = true
+            try {
+                var trimmed = true
+                val uri = runCatching {
+                    TrimExporter.export(
+                        appContext, track, title, artist,
+                        trimStartMs.coerceAtLeast(0L), trimEndMs.coerceAtLeast(0L),
+                    )
+                }.getOrElse {
+                    trimmed = false
+                    TrimExporter.copyOriginal(appContext, track, title)
+                }
+                store.saveLocalEdit(
+                    uri,
+                    LocalEdit(
+                        title = title.trim(),
+                        artist = artist.trim(),
+                        artworkUri = artworkUri,
+                        trimStartMs = if (trimmed) 0L else trimStartMs,
+                        trimEndMs = if (trimmed) 0L else trimEndMs,
+                    ),
+                )
+                _toast.value = "Копия создана"
+                loadLocal()
+            } catch (e: Exception) {
+                _toast.value = "Не удалось создать копию: ${e.message ?: "ошибка"}"
+            } finally {
+                _exporting.value = false
+            }
+        }
+    }
+
+    fun findArtist(title: String, onResult: (String?) -> Unit) {
+        val query = title.trim()
+        if (query.isBlank()) {
+            onResult(null)
+            return
+        }
+        viewModelScope.launch {
+            val found = runCatching {
+                OnlineRepository.search(ServiceList.YouTube, query, 8)
+                    .firstOrNull { it.artist.isNotBlank() }
+                    ?.artist
+            }.getOrNull()
+            onResult(found)
         }
     }
 

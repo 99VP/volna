@@ -1,5 +1,6 @@
 package com.volna.player.ui
 
+import android.content.pm.PackageManager
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,6 +34,7 @@ import com.volna.player.R
 import com.volna.player.net.BypassState
 import com.volna.player.net.ProxyRuntime
 import kotlinx.coroutines.launch
+import java.security.MessageDigest
 
 @Composable
 fun DiagnosticsScreen(onBack: () -> Unit) {
@@ -59,12 +61,6 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                 Text("Диагностика", style = MaterialTheme.typography.titleLarge)
             }
             Spacer(Modifier.height(16.dp))
-            Text(
-                "Версия ${BuildConfig.VERSION_NAME} · ${BuildConfig.BUILD_ID}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(12.dp))
             Text(
                 "Обход: " + when (state) {
                     BypassState.READY -> "работает"
@@ -126,6 +122,31 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                     )
                 }
             }
+            Spacer(Modifier.weight(1f))
+            Text(
+                BuildConfig.VERSION_NAME,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                "SHA-256 подписи ${signingSha(context).take(20)}…",
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            )
         }
     }
+}
+
+internal fun signingSha(context: android.content.Context): String {
+    val pm = context.packageManager
+    val packageInfo = runCatching {
+        pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+    }.getOrNull() ?: return "—"
+    val signature = packageInfo.signingInfo?.apkContentsSigners?.firstOrNull() ?: return "—"
+    val digest = MessageDigest.getInstance("SHA-256").digest(signature.toByteArray())
+    return digest.joinToString("") { "%02x".format(it) }
 }

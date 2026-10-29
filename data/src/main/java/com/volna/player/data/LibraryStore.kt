@@ -8,6 +8,16 @@ data class Playlist(
     val id: String,
     var name: String,
     val tracks: MutableList<Track> = mutableListOf(),
+    var artworkUri: String? = null,
+)
+
+/** Пользовательские правки локального файла: теги, обложка и границы. */
+data class LocalEdit(
+    val title: String = "",
+    val artist: String = "",
+    val artworkUri: String? = null,
+    val trimStartMs: Long = 0L,
+    val trimEndMs: Long = 0L,
 )
 
 /** Локальное хранилище избранного и плейлистов (SharedPreferences + JSON). */
@@ -42,6 +52,7 @@ class LibraryStore(context: Context) {
                     id = obj.optString("id"),
                     name = obj.optString("name"),
                     tracks = parseTracks(obj.optJSONArray("tracks")?.toString()).toMutableList(),
+                    artworkUri = obj.optString("artworkUri").ifBlank { null },
                 )
             }
         } catch (_: Exception) {
@@ -56,6 +67,7 @@ class LibraryStore(context: Context) {
                 put("id", p.id)
                 put("name", p.name)
                 put("tracks", tracksToJson(p.tracks))
+                put("artworkUri", p.artworkUri ?: "")
             })
         }
         prefs.edit().putString(KEY_PL, array.toString()).apply()
@@ -95,9 +107,134 @@ class LibraryStore(context: Context) {
         return list
     }
 
+    fun toggleInPlaylist(id: String, track: Track): List<Playlist> {
+        val list = playlists().toMutableList()
+        val playlist = list.firstOrNull { it.id == id } ?: return list
+        val index = playlist.tracks.indexOfFirst { sameTrack(it, track) }
+        if (index >= 0) playlist.tracks.removeAt(index) else playlist.tracks.add(track)
+        savePlaylists(list)
+        return list
+    }
+
+    fun renamePlaylist(id: String, name: String): List<Playlist> {
+        val list = playlists().toMutableList()
+        list.firstOrNull { it.id == id }?.name = name.trim().ifBlank { "Плейлист" }
+        savePlaylists(list)
+        return list
+    }
+
+    fun setPlaylistArtwork(id: String, uri: String?): List<Playlist> {
+        val list = playlists().toMutableList()
+        list.firstOrNull { it.id == id }?.artworkUri = uri
+        savePlaylists(list)
+        return list
+    }
+
+    // ---- Скрытые локальные треки -----------------------------------------
+
+    fun hiddenLocal(): List<Track> = parseTracks(prefs.getString(KEY_HIDDEN_LOCAL, null))
+
+    fun hideLocal(track: Track): List<Track> {
+        val list = hiddenLocal().toMutableList()
+        if (list.none { sameTrack(it, track) }) list.add(0, track)
+        prefs.edit().putString(KEY_HIDDEN_LOCAL, tracksToJson(list).toString()).apply()
+        return list
+    }
+
+    fun restoreLocal(track: Track): List<Track> {
+        val list = hiddenLocal().toMutableList()
+        list.removeAll { sameTrack(it, track) }
+        prefs.edit().putString(KEY_HIDDEN_LOCAL, tracksToJson(list).toString()).apply()
+        return list
+    }
+
+    // ---- Правки локальных треков -----------------------------------------
+
+    fun localEdits(): Map<String, LocalEdit> {
+        val raw = prefs.getString(KEY_LOCAL_EDITS, null) ?: return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            val out = HashMap<String, LocalEdit>()
+            for (key in obj.keys()) {
+                val o = obj.optJSONObject(key) ?: continue
+                out[key] = LocalEdit(
+                    title = o.optString("title"),
+                    artist = o.optString("artist"),
+                    artworkUri = o.optString("artworkUri").ifBlank { null },
+                    trimStartMs = o.optLong("trimStartMs"),
+                    trimEndMs = o.optLong("trimEndMs"),
+                )
+            }
+            out
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun saveLocalEdit(uri: String, edit: LocalEdit) {
+        val map = localEdits().toMutableMap()
+        map[uri] = edit
+        saveLocalEdits(map)
+    }
+
+    fun removeLocalEdit(uri: String) {
+        val map = localEdits().toMutableMap()
+        map.remove(uri)
+        saveLocalEdits(map)
+    }
+
+    private fun saveLocalEdits(map: Map<String, LocalEdit>) {
+        val obj = JSONObject()
+        for ((key, edit) in map) {
+            obj.put(key, JSONObject().apply {
+                put("title", edit.title)
+                put("artist", edit.artist)
+                put("artworkUri", edit.artworkUri ?: "")
+                put("trimStartMs", edit.trimStartMs)
+                put("trimEndMs", edit.trimEndMs)
+            })
+        }
+        prefs.edit().putString(KEY_LOCAL_EDITS, obj.toString()).apply()
+    }
+
+    // ---- Скачанные треки --------------------------------------------------
+
+    fun downloaded(): Map<String, String> {
+        val raw = prefs.getString(KEY_DOWNLOADED, null) ?: return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            val out = HashMap<String, String>()
+            for (key in obj.keys()) out[key] = obj.optString(key)
+            out
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun markDownloaded(track: Track, localUri: String): Map<String, String> {
+        val map = downloaded().toMutableMap()
+        map[downloadKey(track)] = localUri
+        val obj = JSONObject()
+        for ((key, value) in map) obj.put(key, value)
+        prefs.edit().putString(KEY_DOWNLOADED, obj.toString()).apply()
+        return map
+    }
+
+    fun isDownloaded(track: Track): Boolean = downloaded().containsKey(downloadKey(track))
+
+    private fun downloadKey(track: Track): String =
+        track.pageUrl ?: track.streamUrl ?: track.id
+
     /** Полная очистка избранного и плейлистов. */
     fun clear() {
-        prefs.edit().clear().apply()
+        prefs.edit()
+            .remove(KEY_FAV)
+            .remove(KEY_PL)
+            .remove(KEY_HIST)
+            .remove(KEY_HIDDEN_LOCAL)
+            .remove(KEY_LOCAL_EDITS)
+            .remove(KEY_DOWNLOADED)
+            .apply()
     }
 
     // ---- Кэш трендов -----------------------------------------------------
@@ -262,6 +399,8 @@ class LibraryStore(context: Context) {
         put("localUri", t.localUri ?: "")
         put("artworkUri", t.artworkUri ?: "")
         put("source", t.source.name)
+        put("trimStartMs", t.trimStartMs)
+        put("trimEndMs", t.trimEndMs)
     }
 
     private fun jsonToTrack(o: JSONObject): Track = Track(
@@ -275,6 +414,8 @@ class LibraryStore(context: Context) {
         artworkUri = o.optString("artworkUri").ifBlank { null },
         source = runCatching { TrackSource.valueOf(o.optString("source")) }
             .getOrDefault(TrackSource.OTHER),
+        trimStartMs = o.optLong("trimStartMs"),
+        trimEndMs = o.optLong("trimEndMs"),
     )
 
     companion object {
@@ -283,6 +424,9 @@ class LibraryStore(context: Context) {
         private const val KEY_HIST = "history"
         private const val KEY_VIDEO_QUEUE = "video_queue"
         private const val KEY_TRANS = "local_transitions"
+        private const val KEY_HIDDEN_LOCAL = "hidden_local"
+        private const val KEY_LOCAL_EDITS = "local_edits"
+        private const val KEY_DOWNLOADED = "downloaded"
 
         fun sameTrack(a: Track, b: Track): Boolean =
             if (a.isLocal || b.isLocal) {
