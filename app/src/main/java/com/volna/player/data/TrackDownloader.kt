@@ -9,6 +9,8 @@ import com.volna.player.net.BypassState
 import com.volna.player.net.ProxyRuntime
 import com.volna.player.util.DoH
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -28,7 +30,7 @@ object TrackDownloader {
         onProgress: (Float) -> Unit = {},
     ): String = withContext(Dispatchers.IO) {
         val page = track.pageUrl ?: throw IllegalStateException("Это локальный трек")
-        val resolved = OnlineRepository.resolveForDownload(page, track.title)
+        val resolved = OnlineRepository.resolveForDownload(page, track.title, track.artist)
         val directUrl = resolved.url
         val mime = resolved.mimeType ?: "audio/mp4"
         val ext = when {
@@ -116,6 +118,7 @@ object TrackDownloader {
                 var total = -1L
                 var emptyChunks = 0
                 while (true) {
+                    currentCoroutineContext().ensureActive()
                     val end = if (total > 0) minOf(offset + CHUNK_SIZE - 1, total - 1) else offset + CHUNK_SIZE - 1
                     if (total > 0 && offset >= total) break
                     fetchRange(offset, end).use { response ->
@@ -139,6 +142,7 @@ object TrackDownloader {
                             val buffer = ByteArray(64 * 1024)
                             var chunkBytes = 0L
                             while (true) {
+                                currentCoroutineContext().ensureActive()
                                 val n = input.read(buffer)
                                 if (n < 0) break
                                 output.write(buffer, 0, n)

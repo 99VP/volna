@@ -21,8 +21,12 @@ class ByeDpiProxy {
 
         fun isNativeAvailable(): Boolean = nativeAvailable
 
-        /** Порт по умолчанию; при занятости пробуем следующие. */
-        private val PORTS = intArrayOf(18080, 18081, 18082, 18083)
+        private fun candidatePorts(): IntArray {
+            val random = java.util.Random()
+            val ports = LinkedHashSet<Int>()
+            while (ports.size < 12) ports += 20000 + random.nextInt(40000)
+            return ports.toIntArray()
+        }
 
         private val STRATEGIES = BypassStrategies.all
 
@@ -69,7 +73,7 @@ class ByeDpiProxy {
     private fun startWithArgs(args: List<String>, index: Int): Boolean {
         if (!nativeAvailable) return false
         if (fd >= 0) return true
-        for (p in PORTS) {
+        for (p in candidatePorts()) {
             val argv = ArrayList<String>(args.size + 6)
             argv += "ciadpi"
             argv += "-i"

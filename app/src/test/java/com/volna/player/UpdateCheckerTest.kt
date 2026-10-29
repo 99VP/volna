@@ -9,9 +9,12 @@ class UpdateCheckerTest {
 
     @Test
     fun versionComparison() {
-        assertFalse(UpdateChecker.isNewer("0.9.9"))
-        assertFalse(UpdateChecker.isNewer("1.0.0"))
-        assertTrue(UpdateChecker.isNewer("1.0.1"))
-        assertTrue(UpdateChecker.isNewer("1.1.0"))
+        val base = "1.0.8"
+        assertFalse(UpdateChecker.isNewerThan("0.9.9", base))
+        assertFalse(UpdateChecker.isNewerThan("1.0.0", base))
+        assertFalse(UpdateChecker.isNewerThan("1.0.1", base))
+        assertFalse(UpdateChecker.isNewerThan("1.0.8", base))
+        assertTrue(UpdateChecker.isNewerThan("1.0.9", base))
+        assertTrue(UpdateChecker.isNewerThan("1.1.0", base))
     }
 }

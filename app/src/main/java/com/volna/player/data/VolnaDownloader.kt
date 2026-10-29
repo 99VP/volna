@@ -25,6 +25,10 @@ class VolnaDownloader(context: Context) : Downloader() {
         24L * 1024L * 1024L,
     )
 
+    init {
+        instance = this
+    }
+
     private val directClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
@@ -119,7 +123,15 @@ class VolnaDownloader(context: Context) : Downloader() {
         }
     }
 
-    private companion object {
-        val RETRYABLE = setOf(403, 429, 500, 502, 503, 504)
+    companion object {
+        private val RETRYABLE = setOf(403, 429, 500, 502, 503, 504)
+
+        @Volatile
+        private var instance: VolnaDownloader? = null
+        fun clearHttpCache(): Boolean = runCatching {
+            val current = instance ?: return false
+            current.httpCache.evictAll()
+            true
+        }.getOrDefault(false)
     }
 }

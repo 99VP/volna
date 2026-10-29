@@ -41,7 +41,11 @@ object CacheManager {
             freed += size(file)
             runCatching { file.deleteRecursively() }
         }
-        remove(File(context.cacheDir, "http_cache"))
+        val httpCache = File(context.cacheDir, "http_cache")
+        freed += size(httpCache)
+        if (!VolnaDownloader.clearHttpCache()) {
+            runCatching { httpCache.deleteRecursively() }
+        }
         remove(
             File(
                 context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),

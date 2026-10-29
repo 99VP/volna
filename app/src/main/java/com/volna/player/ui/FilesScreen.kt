@@ -3,10 +3,15 @@
 package com.volna.player.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.MediaStore
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -182,6 +187,45 @@ private fun LocalTab(vm: PlayerViewModel) {
     var query by remember { mutableStateOf("") }
     var showHidden by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Track?>(null) }
+    var deleting by remember { mutableStateOf<Track?>(null) }
+    var pendingDelete by remember { mutableStateOf<Track?>(null) }
+    val deleteLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        val track = pendingDelete
+        pendingDelete = null
+        if (result.resultCode == Activity.RESULT_OK) {
+            track?.let { vm.onLocalDeleted(it) }
+        }
+    }
+
+    fun deleteFromDevice(track: Track) {
+        val uri = track.localUri?.let(Uri::parse) ?: return
+        if (Build.VERSION.SDK_INT >= 30) {
+            runCatching {
+                val request = MediaStore.createDeleteRequest(
+                    context.contentResolver,
+                    listOf(uri),
+                )
+                pendingDelete = track
+                deleteLauncher.launch(
+                    IntentSenderRequest.Builder(request.intentSender).build(),
+                )
+            }.onFailure {
+                pendingDelete = null
+                Toast.makeText(context, "Не удалось открыть удаление", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            val deleted = runCatching {
+                context.contentResolver.delete(uri, null, null)
+            }.getOrDefault(0)
+            if (deleted > 0) {
+                vm.onLocalDeleted(track)
+            } else {
+                Toast.makeText(context, "Не удалось удалить файл", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     val filtered = remember(tracks, query) {
         if (query.isBlank()) tracks else tracks.filter {
@@ -242,7 +286,7 @@ private fun LocalTab(vm: PlayerViewModel) {
                 track = track,
                 onPlay = { vm.playTracks(filtered, index) },
                 onEdit = { editing = track },
-                onHide = { vm.hideLocal(track) },
+                onHide = { deleting = track },
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
         }
@@ -260,6 +304,30 @@ private fun LocalTab(vm: PlayerViewModel) {
             }
         }
     }
+
+    deleting?.let { track ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Удалить трек?") },
+            text = {
+                Text(
+                    "«${track.title}» можно скрыть только в Волне или удалить файл с телефона.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleting = null
+                    deleteFromDevice(track)
+                }) { Text("Удалить полностью") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    vm.hideLocal(track)
+                    deleting = null
+                }) { Text("Скрыть") }
+            },
+        )
+    }
 }
 
 @Composable
@@ -276,29 +344,11 @@ private fun LocalTrackRow(
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(48.dp)) {
-            VolnaArtwork(
-                model = track.artworkUri,
-                isLocal = true,
-                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)),
-            )
-            Box(
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(3.dp)
-                    .size(18.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color.Black.copy(alpha = 0.45f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painterResource(R.drawable.ic_edit),
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(11.dp),
-                )
-            }
-        }
+        VolnaArtwork(
+            model = track.artworkUri,
+            isLocal = true,
+            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)),
+        )
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -369,6 +419,12 @@ private fun MusicTab(vm: PlayerViewModel) {
                 } else {
                     null
                 },
+                expanded = favExpanded,
+                onExpand = if (favorites.size > 3) {
+                    { favExpanded = !favExpanded }
+                } else {
+                    null
+                },
             )
         }
         if (favorites.isEmpty()) {
@@ -384,27 +440,18 @@ private fun MusicTab(vm: PlayerViewModel) {
             }
             if (favorites.size > 3) {
                 item {
-                    ExpandButton(
+                    CurtainReveal(
                         expanded = favExpanded,
-                        total = favorites.size,
-                        onClick = { favExpanded = !favExpanded },
-                    )
-                }
-                item {
-                    AnimatedVisibility(
-                        visible = favExpanded,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut(),
-                    ) {
+                        count = favorites.size - 3,
+                    ) { i ->
+                        val track = favorites[i + 3]
                         Column {
-                            favorites.drop(3).forEachIndexed { i, track ->
-                                SimpleTrackRow(
-                                    track = track,
-                                    onClick = { vm.playTracks(favorites, i + 3) },
-                                    onRemove = { vm.toggleFavorite(track) },
-                                )
-                                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                            }
+                            SimpleTrackRow(
+                                track = track,
+                                onClick = { vm.playTracks(favorites, i + 3) },
+                                onRemove = { vm.toggleFavorite(track) },
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
                         }
                     }
                 }
@@ -418,6 +465,12 @@ private fun MusicTab(vm: PlayerViewModel) {
                 onPlay = null,
                 action = if (history.isNotEmpty()) {
                     { TextButton(onClick = { vm.clearHistory() }) { Text("Очистить") } }
+                } else {
+                    null
+                },
+                expanded = histExpanded,
+                onExpand = if (history.size > 3) {
+                    { histExpanded = !histExpanded }
                 } else {
                     null
                 },
@@ -436,26 +489,17 @@ private fun MusicTab(vm: PlayerViewModel) {
             }
             if (hist.size > 3) {
                 item {
-                    ExpandButton(
+                    CurtainReveal(
                         expanded = histExpanded,
-                        total = hist.size,
-                        onClick = { histExpanded = !histExpanded },
-                    )
-                }
-                item {
-                    AnimatedVisibility(
-                        visible = histExpanded,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut(),
-                    ) {
+                        count = hist.size - 3,
+                    ) { i ->
+                        val track = hist[i + 3]
                         Column {
-                            hist.drop(3).forEachIndexed { i, track ->
-                                SimpleTrackRow(
-                                    track = track,
-                                    onClick = { vm.playTracks(hist, i + 3) },
-                                )
-                                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                            }
+                            SimpleTrackRow(
+                                track = track,
+                                onClick = { vm.playTracks(hist, i + 3) },
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
                         }
                     }
                 }
@@ -469,6 +513,8 @@ private fun SectionHeader(
     title: String,
     onPlay: (() -> Unit)?,
     action: (@Composable () -> Unit)? = null,
+    expanded: Boolean = false,
+    onExpand: (() -> Unit)? = null,
 ) {
     Row(
         Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 4.dp),
@@ -479,13 +525,15 @@ private fun SectionHeader(
             TextButton(onClick = onPlay) { Text("Играть") }
         }
         action?.invoke()
-    }
-}
-
-@Composable
-private fun ExpandButton(expanded: Boolean, total: Int, onClick: () -> Unit) {
-    TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
-        Text(if (expanded) "Свернуть" else "Показать все · $total")
+        if (onExpand != null) {
+            IconButton(onClick = onExpand) {
+                Icon(
+                    painterResource(if (expanded) R.drawable.ic_expand_less else R.drawable.ic_expand_more),
+                    contentDescription = if (expanded) "Свернуть" else "Развернуть",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 
@@ -566,10 +614,12 @@ private fun PlaylistsTab(
         PlaylistDetail(
             vm = vm,
             playlist = open,
-            onBack = { selected = null },
+            onBack = {
+                selected = null
+                onDetailChange(false, null)
+            },
             onSearch = onSearch,
             onWatch = onWatch,
-            onEdit = { editing = open },
         )
         editing?.let { playlist ->
             PlaylistEditDialog(
@@ -617,7 +667,10 @@ private fun PlaylistsTab(
                 Modifier
                     .fillMaxWidth()
                     .combinedClickable(
-                        onClick = { selected = playlist },
+                        onClick = {
+                            selected = playlist
+                            onDetailChange(true, playlist.name)
+                        },
                         onLongClick = { editing = playlist },
                     )
                     .padding(horizontal = 12.dp, vertical = 9.dp),
@@ -636,6 +689,14 @@ private fun PlaylistsTab(
                         "${playlist.tracks.size} треков",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = { editing = playlist }) {
+                    Icon(
+                        painterResource(R.drawable.ic_edit),
+                        contentDescription = "Переименовать",
+                        modifier = Modifier.size(19.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 IconButton(onClick = { deleting = playlist }) {
@@ -687,7 +748,6 @@ private fun PlaylistDetail(
     onBack: () -> Unit,
     onSearch: () -> Unit,
     onWatch: () -> Unit,
-    onEdit: () -> Unit,
 ) {
     BackHandler { onBack() }
     Column(Modifier.fillMaxSize().edgeSwipeBack { onBack() }) {
@@ -703,9 +763,7 @@ private fun PlaylistDetail(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier
-                    .weight(1f)
-                    .combinedClickable(onClick = onEdit, onLongClick = onEdit),
+                modifier = Modifier.weight(1f),
             )
             IconButton(onClick = onWatch) {
                 Icon(painterResource(R.drawable.ic_watch), contentDescription = "Просмотр")
@@ -714,23 +772,11 @@ private fun PlaylistDetail(
                 Icon(painterResource(R.drawable.ic_search), contentDescription = "Поиск")
             }
         }
-        Row(
-            Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
             Button(
                 onClick = { vm.playPlaylist(playlist) },
                 enabled = playlist.tracks.isNotEmpty(),
             ) { Text("Играть") }
-            Spacer(Modifier.width(4.dp))
-            IconButton(onClick = onEdit) {
-                Icon(
-                    painterResource(R.drawable.ic_edit),
-                    contentDescription = "Переименовать",
-                    modifier = Modifier.size(19.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
         }
         if (playlist.tracks.isEmpty()) {
             EmptyHint("Плейлист пуст. Добавьте треки кнопкой «+» в плеере.")

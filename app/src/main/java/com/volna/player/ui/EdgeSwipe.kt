@@ -17,7 +17,9 @@ fun Modifier.edgeSwipeBack(
         onDragStart = { startX = it.x; total = 0f },
         onHorizontalDrag = { _, drag -> total += drag },
         onDragEnd = {
-            if (total > 60f && startX >= size.width.toFloat() - edgeWidth.toPx()) onBack()
+            val atRight = startX >= size.width.toFloat() - edgeWidth.toPx()
+            val atLeft = startX <= edgeWidth.toPx()
+            if ((atRight && total < -60f) || (atLeft && total > 60f)) onBack()
         },
         onDragCancel = { total = 0f },
     )

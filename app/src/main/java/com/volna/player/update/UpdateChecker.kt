@@ -41,6 +41,8 @@ object UpdateChecker {
     private val client = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
+        .dns(com.volna.player.util.DoH.dns)
+        .proxySelector(com.volna.player.net.ProxyRuntime.apiProxySelector)
         .build()
 
     val currentVersion: String get() = BuildConfig.VERSION_NAME
@@ -146,6 +148,8 @@ object UpdateChecker {
     /** Простое сравнение версий вида 1.1 / 1.2.3. */
     fun isNewer(candidate: String): Boolean = compare(candidate, BuildConfig.VERSION_NAME) > 0
 
+    fun isNewerThan(candidate: String, base: String): Boolean = compare(candidate, base) > 0
+
     private fun compare(a: String, b: String): Int {
         val x = numbers(a)
         val y = numbers(b)
@@ -160,65 +164,6 @@ object UpdateChecker {
 
     private fun numbers(v: String): List<Int> =
         v.split(Regex("[^0-9]+")).filter { it.isNotBlank() }.mapNotNull { it.toIntOrNull() }
-
-    suspend fun downloadApk(
-        context: Context,
-        info: UpdateInfo,
-        onProgress: (Float) -> Unit,
-    ): File = withContext(Dispatchers.IO) {
-        val url = info.apkUrl ?: throw IllegalStateException("В релизе нет APK")
-        val dir = File(context.cacheDir, "volna-update").apply { mkdirs() }
-        val target = File(dir, "volna-${info.version}-${info.buildId.ifBlank { "latest" }}.apk")
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", "Volna-Android/${BuildConfig.VERSION_NAME}")
-            .build()
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code}")
-            val body = response.body ?: throw IllegalStateException("Пустой ответ")
-            val total = body.contentLength()
-            var read = 0L
-            body.byteStream().use { input ->
-                target.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        output.write(buffer, 0, n)
-                        read += n
-                        if (total > 0) onProgress((read.toFloat() / total).coerceIn(0f, 1f))
-                    }
-                }
-            }
-            onProgress(1f)
-        }
-        target
-    }
-
-    fun install(context: Context, file: File) {
-        if (!context.packageManager.canRequestPackageInstalls()) {
-            runCatching {
-                context.startActivity(
-                    Intent(
-                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:${context.packageName}"),
-                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
-            }
-            return
-        }
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.files",
-            file,
-        )
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
-    }
 
     fun openRelease(context: Context, info: UpdateInfo) {
         runCatching {

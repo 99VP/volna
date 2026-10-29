@@ -31,12 +31,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.volna.player.R
 import kotlinx.coroutines.launch
-import kotlin.math.cos
+import kotlin.math.PI
 import kotlin.math.sin
 
 @Composable
@@ -64,7 +65,7 @@ fun AnimatedLikeButton(
         Icon(
             painterResource(if (isFavorite) R.drawable.ic_favorite else R.drawable.ic_favorite_border),
             contentDescription = "В избранное",
-            modifier = Modifier.size(22.dp).scale(scale.value),
+            modifier = Modifier.size(24.dp).scale(scale.value),
             tint = if (isFavorite) active else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -95,21 +96,80 @@ fun AnimatedDislikeButton(
         Icon(
             painterResource(R.drawable.ic_dislike),
             contentDescription = "Не нравится",
-            modifier = Modifier.size(22.dp).offset(y = offset.value.dp),
+            modifier = Modifier.size(24.dp).offset(y = offset.value.dp),
             tint = if (disliked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
 
 @Composable
-fun SimilarButton(enabled: Boolean, onClick: () -> Unit) {
+fun SimilarButton(
+    animating: Boolean,
+    highlighted: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
     IconButton(onClick = onClick, enabled = enabled) {
-        Icon(
-            painterResource(R.drawable.ic_similar),
-            contentDescription = "Похожие",
-            modifier = Modifier.size(22.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        SimilarStars(
+            animating = animating,
+            highlighted = highlighted,
+            modifier = Modifier.size(26.dp),
         )
+    }
+}
+
+@Composable
+private fun SimilarStars(
+    animating: Boolean,
+    highlighted: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val phase = remember { Animatable(0f) }
+    LaunchedEffect(animating) {
+        if (animating) {
+            while (true) {
+                phase.snapTo(0f)
+                phase.animateTo(1f, tween(1350, easing = LinearEasing))
+            }
+        } else {
+            phase.snapTo(0f)
+        }
+    }
+    val color = if (highlighted) Color(0xFFFFC107) else MaterialTheme.colorScheme.onSurfaceVariant
+    Canvas(modifier) {
+        val centers = listOf(
+            Offset(size.width * 0.47f, size.height * 0.36f),
+            Offset(size.width * 0.78f, size.height * 0.72f),
+            Offset(size.width * 0.22f, size.height * 0.72f),
+        )
+        val radii = listOf(size.width * 0.27f, size.width * 0.16f, size.width * 0.16f)
+        for (i in 0..2) {
+            val local = ((phase.value - i / 3f + 1f) % 1f) / 0.33f
+            val scale = if (animating && local <= 1f) {
+                1f + 0.38f * sin(local * PI).toFloat()
+            } else {
+                1f
+            }
+            val center = centers[i]
+            withTransform({ scale(scale, scale, pivot = center) }) {
+                drawPath(sparkle(center, radii[i]), color)
+            }
+        }
+    }
+}
+
+private fun sparkle(center: Offset, radius: Float): Path {
+    val inner = radius * 0.28f
+    return Path().apply {
+        moveTo(center.x, center.y - radius)
+        lineTo(center.x + inner, center.y - inner)
+        lineTo(center.x + radius, center.y)
+        lineTo(center.x + inner, center.y + inner)
+        lineTo(center.x, center.y + radius)
+        lineTo(center.x - inner, center.y + inner)
+        lineTo(center.x - radius, center.y)
+        lineTo(center.x - inner, center.y - inner)
+        close()
     }
 }
 
@@ -121,9 +181,9 @@ fun AnimatedPlaylistButton(
 ) {
     IconButton(onClick = onClick, enabled = enabled) {
         Icon(
-            painterResource(if (added) R.drawable.ic_check else R.drawable.ic_queue_add),
+            painterResource(if (added) R.drawable.ic_playlist_added else R.drawable.ic_playlist_add),
             contentDescription = "В плейлист",
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(24.dp),
             tint = if (added) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -140,18 +200,18 @@ fun AnimatedDownloadButton(
         when {
             downloading -> DownloadingGlyph(
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(24.dp),
             )
             downloaded -> Icon(
                 painterResource(R.drawable.ic_download_done),
                 contentDescription = "Скачано",
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(24.dp),
                 tint = MaterialTheme.colorScheme.onSurface,
             )
             else -> Icon(
                 painterResource(R.drawable.ic_download),
                 contentDescription = "Скачать",
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(24.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -165,7 +225,7 @@ private fun DownloadingGlyph(color: Color, modifier: Modifier = Modifier) {
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            tween(900, easing = LinearEasing),
+            tween(1100, easing = LinearEasing),
             RepeatMode.Restart,
         ),
         label = "download-progress",
@@ -173,36 +233,44 @@ private fun DownloadingGlyph(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        val barY = h * 0.52f
-        drawLine(
-            color = color.copy(alpha = 0.35f),
-            start = Offset(w * 0.25f, barY),
-            end = Offset(w * 0.75f, barY),
-            strokeWidth = 2.4.dp.toPx(),
-            cap = StrokeCap.Round,
-        )
-        val travel = h * 1.25f
-        val y = h * 1.12f - travel * progress
-        val alpha = when {
-            progress < 0.12f -> progress / 0.12f
-            progress > 0.88f -> (1f - progress) / 0.12f
-            else -> 1f
-        }.coerceIn(0f, 1f)
-        val arrowColor = color.copy(alpha = alpha)
-        drawLine(
-            color = arrowColor,
-            start = Offset(w / 2f, y - 5.dp.toPx()),
-            end = Offset(w / 2f, y + 4.dp.toPx()),
-            strokeWidth = 2.dp.toPx(),
-            cap = StrokeCap.Round,
-        )
-        val head = Path().apply {
-            moveTo(w / 2f, y + 6.dp.toPx())
-            lineTo(w / 2f - 3.5.dp.toPx(), y + 1.5.dp.toPx())
-            lineTo(w / 2f + 3.5.dp.toPx(), y + 1.5.dp.toPx())
-            close()
+        val barY = h * 0.5f
+        val barWidth = 2.4.dp.toPx()
+        val shaft = 5.4.dp.toPx()
+        val headW = 3.8.dp.toPx()
+        val headH = 3.5.dp.toPx()
+
+        val travelEnd = barY + shaft
+        val startY = -(shaft + headH)
+        val visible = (progress / 0.85f).coerceIn(0f, 1f)
+        val y = startY + (travelEnd - startY) * visible
+
+        clipRect(0f, 0f, w, barY - barWidth / 2f) {
+            drawLine(
+                color = color,
+                start = Offset(w / 2f, y - shaft),
+                end = Offset(w / 2f, y + shaft * 0.45f),
+                strokeWidth = 1.9.dp.toPx(),
+                cap = StrokeCap.Round,
+            )
+            drawPath(
+                Path().apply {
+                    moveTo(w / 2f, y + shaft * 0.45f + headH)
+                    lineTo(w / 2f - headW, y + shaft * 0.45f)
+                    lineTo(w / 2f + headW, y + shaft * 0.45f)
+                    close()
+                },
+                color,
+            )
         }
-        drawPath(head, arrowColor)
+
+        // Линия постоянная: не меняет длину, толщину и положение.
+        drawLine(
+            color = color.copy(alpha = 0.75f),
+            start = Offset(w * 0.22f, barY),
+            end = Offset(w * 0.78f, barY),
+            strokeWidth = barWidth,
+            cap = StrokeCap.Round,
+        )
     }
 }
 
@@ -211,63 +279,67 @@ fun AnimatedShuffleButton(
     active: Boolean,
     onClick: () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
-    val rotation = remember { Animatable(0f) }
     val cross by animateFloatAsState(
         targetValue = if (active) 1f else 0f,
-        animationSpec = tween(280, easing = FastOutSlowInEasing),
+        animationSpec = tween(360, easing = FastOutSlowInEasing),
         label = "shuffle-cross",
     )
     val color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-    IconButton(
-        onClick = {
-            onClick()
-            scope.launch {
-                rotation.snapTo(0f)
-                rotation.animateTo(360f, tween(430, easing = FastOutSlowInEasing))
-            }
-        },
-    ) {
-        Canvas(Modifier.size(24.dp)) {
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val angle = cross * 24f
-            withTransform({ rotate(rotation.value, center) }) {
-                withTransform({ rotate(angle, center) }) {
-                    drawArrow(color, 3.5f.dp.toPx(), 19.5f.dp.toPx(), center.y - (1f - cross) * 4.5f.dp.toPx(), true)
-                }
-                withTransform({ rotate(-angle, center) }) {
-                    drawArrow(color, 20.5f.dp.toPx(), 4.5f.dp.toPx(), center.y + (1f - cross) * 4.5f.dp.toPx(), false)
-                }
-            }
+    IconButton(onClick = onClick) {
+        Canvas(Modifier.size(30.dp)) {
+            val left = 6.dp.toPx()
+            val right = size.width - 6.dp.toPx()
+            val top = 6.dp.toPx()
+            val bottom = size.height - 6.dp.toPx()
+            val mid = size.height / 2f
+            val offset = (1f - cross) * 4.2.dp.toPx()
+            val startMid = mid + offset
+            val endMid = mid - offset
+
+            fun mix(a: Float, b: Float): Float = a + (b - a) * cross
+
+            // Первая стрелка: /, вторая: \\. В конце они одинаковой длины,
+            // а их начала и концы лежат на двух общих горизонтальных уровнях.
+            drawDirectedArrow(
+                start = Offset(left, mix(startMid, bottom)),
+                end = Offset(right, mix(startMid, top)),
+                color = color,
+            )
+            drawDirectedArrow(
+                start = Offset(left, mix(endMid, top)),
+                end = Offset(right, mix(endMid, bottom)),
+                color = color,
+            )
         }
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawArrow(
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawDirectedArrow(
+    start: Offset,
+    end: Offset,
     color: Color,
-    startX: Float,
-    endX: Float,
-    y: Float,
-    pointRight: Boolean,
 ) {
-    val head = 4.5.dp.toPx()
+    val dx = end.x - start.x
+    val dy = end.y - start.y
+    val len = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
+    if (len < 1f) return
+    val ux = dx / len
+    val uy = dy / len
+    val head = 5.8.dp.toPx()
+    val base = Offset(end.x - ux * head, end.y - uy * head)
     drawLine(
         color = color,
-        start = Offset(startX, y),
-        end = Offset(if (pointRight) endX - head else endX + head, y),
-        strokeWidth = 1.9.dp.toPx(),
+        start = start,
+        end = base,
+        strokeWidth = 2.6.dp.toPx(),
         cap = StrokeCap.Round,
     )
+    val px = -uy * head * 0.55f
+    val py = ux * head * 0.55f
     val path = Path().apply {
-        if (pointRight) {
-            moveTo(endX, y)
-            lineTo(endX - head, y - head * 0.72f)
-            lineTo(endX - head, y + head * 0.72f)
-        } else {
-            moveTo(endX, y)
-            lineTo(endX + head, y - head * 0.72f)
-            lineTo(endX + head, y + head * 0.72f)
-        }
+        moveTo(end.x, end.y)
+        lineTo(base.x + px, base.y + py)
+        lineTo(base.x - px, base.y - py)
         close()
     }
     drawPath(path, color)

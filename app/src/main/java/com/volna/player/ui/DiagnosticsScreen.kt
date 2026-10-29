@@ -1,6 +1,7 @@
 package com.volna.player.ui
 
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,6 +39,7 @@ import java.security.MessageDigest
 
 @Composable
 fun DiagnosticsScreen(onBack: () -> Unit) {
+    BackHandler { onBack() }
     val context = LocalContext.current
     val state by ProxyRuntime.state.collectAsState()
     val strategy by ProxyRuntime.strategy.collectAsState()
@@ -46,7 +48,10 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
 
-    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        modifier = Modifier.fillMaxSize().edgeSwipeBack { onBack() },
+    ) {
         Column(
             Modifier
                 .fillMaxSize()
@@ -65,8 +70,10 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                 "Обход: " + when (state) {
                     BypassState.READY -> "работает"
                     BypassState.STARTING -> "проверка"
+                    BypassState.DIRECT -> "не требуется"
                     BypassState.DISABLED -> "выключен"
-                    else -> "не работает"
+                    BypassState.VPN_ACTIVE -> "приостановлен (включён VPN)"
+                    BypassState.FAILED -> "не удалось запустить"
                 },
                 style = MaterialTheme.typography.bodyLarge,
             )

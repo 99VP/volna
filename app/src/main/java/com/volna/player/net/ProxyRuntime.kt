@@ -35,25 +35,12 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
-data class ProtocolTest(
-    val name: String,
-    val ok: Boolean,
-    val elapsedMs: Long,
-)
-
 data class StrategyCheck(
     val index: Int,
     val name: String,
     val successes: Int,
     val total: Int,
     val ttfbMs: Long,
-)
-
-data class MediaTestResult(
-    val ok: Boolean,
-    val bytes: Int,
-    val elapsedMs: Long,
-    val detail: String,
 )
 
 enum class BypassState {
@@ -106,10 +93,6 @@ object ProxyRuntime {
     private val _strategy = MutableStateFlow("")
     val strategy: StateFlow<String> = _strategy.asStateFlow()
 
-    /** Результаты проверки стратегий: обновляются по мере готовности. */
-    private val _tests = MutableStateFlow<List<ProtocolTest>>(emptyList())
-    val tests: StateFlow<List<ProtocolTest>> = _tests.asStateFlow()
-
     private val _best = MutableStateFlow<StrategyCheck?>(null)
     val best: StateFlow<StrategyCheck?> = _best.asStateFlow()
 
@@ -135,9 +118,6 @@ object ProxyRuntime {
     private var failureCount = 0
 
     private val failureLock = Any()
-
-    /** Курсор ручного перебора стратегий на экране диагностики. */
-    private var manualCursor = -1
 
     @Volatile
     private var appContext: Context? = null
@@ -531,56 +511,6 @@ object ProxyRuntime {
     }
 
     /**
-     * Диагностика: проверяет стратегии по очереди и отдаёт результат сразу,
-     * не дожидаясь конца списка. Параллельно запускать нельзя: ByeDPI хранит
-     * параметры в глобальных переменных одного процесса.
-     */
-    suspend fun testProtocols(
-        context: Context,
-        indices: List<Int>? = null,
-    ): List<ProtocolTest> {
-        if (!mutex.tryLock()) {
-            _detail.value = "Идёт проверка обхода — подождите пару секунд"
-            return _tests.value
-        }
-        try {
-            return withContext(Dispatchers.IO) {
-                val app = context.applicationContext
-                appContext = app
-                stop()
-                ready = false
-                _tests.value = emptyList()
-                val names = ByeDpiProxy.strategyNames
-                val targets = indices ?: (0 until names.size).toList()
-                for ((position, i) in targets.withIndex()) {
-                    if (i !in names.indices) continue
-                    _detail.value = "Проверка ${position + 1}/${targets.size}: ${names[i]}"
-                    val started = System.currentTimeMillis()
-                    val running = proxy.start(i)
-                    val ok = running && probeSocksAny(proxy.port, 1_500)
-                    proxy.stop()
-                    val result = ProtocolTest(
-                        names[i],
-                        ok,
-                        System.currentTimeMillis() - started,
-                    )
-                    _tests.value = _tests.value + result
-                    BypassLog.add(
-                        "Тест ${names[i]}: " +
-                            if (ok) "работает (${result.elapsedMs} мс)" else "нет ответа",
-                    )
-                }
-                lastCheckAt = System.currentTimeMillis()
-                // После теста возвращаем рабочий обход, а не оставляем «не удалось».
-                refreshLocked(app, force = true, networkChanged = true)
-                _tests.value
-            }
-        } finally {
-            mutex.unlock()
-        }
-    }
-
-    /**
      * Одна кнопка: перебрать стратегии, проверить реальный YouTube
      * (HTTP 204, а не только TLS) и применить лучшую по успехам и отклику.
      */
@@ -702,96 +632,6 @@ object ProxyRuntime {
         }
     }
 
-    /** Ручной перебор: включает следующую стратегию и сразу проверяет её. */
-    suspend fun tryNextStrategy(context: Context): ProtocolTest = mutex.withLock {
-        withContext(Dispatchers.IO) {
-            appContext = context.applicationContext
-            val count = ByeDpiProxy.strategyCount
-            val names = ByeDpiProxy.strategyNames
-            manualCursor = if (manualCursor + 1 in 0 until count) manualCursor + 1 else 0
-            val index = manualCursor
-            stop()
-            ready = false
-            _state.value = BypassState.STARTING
-            _detail.value = "Стратегия ${index + 1}/$count: ${names[index]}"
-            val startedAt = System.currentTimeMillis()
-            val started = proxy.start(index)
-            val ok = started && probeSocksAny(proxy.port, 3_000)
-            if (ok) {
-                readyWith(index, relay = false, save = true)
-            } else {
-                proxy.stop()
-                _state.value = BypassState.FAILED
-                _detail.value = "Стратегия не подошла"
-                _strategy.value = ""
-            }
-            val result = ProtocolTest(names[index], ok, System.currentTimeMillis() - startedAt)
-            BypassLog.add(
-                "Вручную: ${names[index]} — " + if (ok) "работает" else "нет ответа",
-            )
-            result
-        }
-    }
-
-    /**
-     * Проверяет весь путь музыки: поиск → ссылка на поток → первые 64 КБ аудио.
-     * Именно здесь видно, работает ли обход для реального трафика, а не только
-     * для TLS-рукопожатия.
-     */
-    suspend fun testMedia(): MediaTestResult = withContext(Dispatchers.IO) {
-        val started = System.currentTimeMillis()
-        fun fail(stage: String, message: String) = MediaTestResult(
-            ok = false,
-            bytes = 0,
-            elapsedMs = System.currentTimeMillis() - started,
-            detail = "$stage: $message",
-        )
-        var stage = "поиск"
-        try {
-            val track = OnlineRepository.search(
-                ServiceList.YouTube,
-                "The Weeknd Blinding Lights",
-                5,
-            ).firstOrNull() ?: return@withContext fail("поиск", "ничего не найдено")
-            stage = "получение потока"
-            val page = track.pageUrl ?: return@withContext fail(stage, "нет ссылки")
-            val resolved = OnlineRepository.resolve(page)
-            val url = resolved.url.takeIf { it.isNotBlank() }
-                ?: return@withContext fail(stage, "пустая ссылка на аудио")
-            stage = "загрузка аудио"
-            val client = OkHttpClient.Builder()
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(20, TimeUnit.SECONDS)
-                .dns(DoH.dns)
-                .proxySelector(mediaProxySelector)
-                .build()
-            client.newCall(
-                Request.Builder()
-                    .url(url)
-                    .header("Range", "bytes=0-65535")
-                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) VolnaPlayer")
-                    .build(),
-            ).execute().use { response ->
-                if (!response.isSuccessful) {
-                    return@withContext fail(stage, "HTTP ${response.code}")
-                }
-                val input = response.body?.byteStream()
-                    ?: return@withContext fail(stage, "пустой ответ")
-                val buffer = ByteArray(16 * 1024)
-                var read = 0
-                while (read < 64 * 1024) {
-                    val n = input.read(buffer, 0, minOf(buffer.size, 64 * 1024 - read))
-                    if (n < 0) break
-                    read += n
-                }
-                if (read <= 0) return@withContext fail(stage, "0 байт")
-                MediaTestResult(true, read, System.currentTimeMillis() - started, "OK")
-            }
-        } catch (e: Exception) {
-            fail(stage, e.message ?: e.javaClass.simpleName)
-        }
-    }
-
     /**
      * Ждёт завершения подбора обхода (не дольше [timeoutMs]).
      * Нужно синхронным клиентам NewPipe, чтобы не начинать поиск в момент,
@@ -809,13 +649,6 @@ object ProxyRuntime {
             }
         }
         return ready
-    }
-
-    /** Проверка прямого подключения без обхода (для экрана диагностики). */
-    suspend fun checkDirect(): Boolean = withContext(Dispatchers.IO) {
-        val ok = probeDirect()
-        BypassLog.add("Прямое подключение: ${if (ok) "работает" else "не работает"}")
-        ok
     }
 
     private fun stop() {

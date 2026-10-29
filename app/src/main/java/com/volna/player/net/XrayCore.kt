@@ -63,7 +63,7 @@ object XrayCore {
         job = null
         stopNow()
         SettingsStore.setXray(SettingsStore.xrayLink.value, false)
-        SettingsStore.setProxy("")
+        clearProxyIfOurs()
         _state.value = State.IDLE
         _detail.value = ""
         _log.value = emptyList()
@@ -77,7 +77,7 @@ object XrayCore {
     private suspend fun startNow(app: Context, link: String) {
         stopNow()
         _log.value = emptyList()
-        SettingsStore.setProxy("")
+        clearProxyIfOurs()
         if (!isSupported) {
             fail("VLESS (Xray) работает только на 64-битных ARM-устройствах")
             return
@@ -159,6 +159,11 @@ object XrayCore {
         _state.value = State.FAILED
         _detail.value = message
         appendLog("Ошибка: $message")
+    }
+
+    private fun clearProxyIfOurs() {
+        val ours = "${XrayConfig.SOCKS_HOST}:${XrayConfig.SOCKS_PORT}"
+        if (SettingsStore.proxy.value == ours) SettingsStore.setProxy("")
     }
 
     private fun stopNow() {

@@ -7,6 +7,7 @@ import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.media.app.NotificationCompat as MediaNotificationCompat
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
@@ -15,22 +16,18 @@ import androidx.media3.session.MediaSession
 import com.google.common.collect.ImmutableList
 import com.volna.player.R
 
-/**
- * Свой провайдер уведомления: строим его сами и добавляем кнопки
- * «лайк / перемешать / повтор».
- *
- * ВАЖНО: MediaSession НЕ трогаем — никаких onConnect/setCustomLayout/setCallback.
- * Поэтому запуск плеера не ломается. Кнопки живут в уведомлении приложения.
- */
+/** Уведомление плеера: лайк, назад, пауза, вперёд, повтор. */
 @androidx.annotation.OptIn(UnstableApi::class)
 class VolnaNotificationProvider(
     private val context: Context,
-    private val onLike: () -> Unit,
+    private val isFavorite: (MediaItem) -> Boolean = { false },
 ) : MediaNotification.Provider {
 
     private val iconLike = IconCompat.createWithResource(context, R.drawable.ic_favorite_border)
-    private val iconShuffle = IconCompat.createWithResource(context, R.drawable.ic_shuffle)
+    private val iconLikeOn = IconCompat.createWithResource(context, R.drawable.ic_favorite)
     private val iconRepeat = IconCompat.createWithResource(context, R.drawable.ic_repeat)
+    private val iconRepeatOne = IconCompat.createWithResource(context, R.drawable.ic_repeat_one)
+    private val iconRepeatOff = IconCompat.createWithResource(context, R.drawable.ic_repeat_off)
     private val iconPrev = IconCompat.createWithResource(context, R.drawable.ic_prev)
     private val iconNext = IconCompat.createWithResource(context, R.drawable.ic_next)
     private val iconPlay = IconCompat.createWithResource(context, R.drawable.ic_play)
@@ -47,29 +44,56 @@ class VolnaNotificationProvider(
         val metadata = player.mediaMetadata
         val title = metadata.title?.toString().orEmpty().ifBlank { "Волна" }
         val artist = metadata.artist?.toString().orEmpty()
-
         val isPlaying = player.isPlaying
-        val prev = actionFactory.createMediaAction(
-            mediaSession, iconPrev, "Назад", Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+        val liked = player.currentMediaItem?.let { item ->
+            runCatching { isFavorite(item) }.getOrDefault(false)
+        } == true
+
+        val like = actionFactory.createCustomAction(
+            mediaSession,
+            if (liked) iconLikeOn else iconLike,
+            if (liked) "Убрать из избранного" else "В избранное",
+            ACTION_LIKE,
+            Bundle.EMPTY,
         )
-        val playPause = actionFactory.createMediaAction(
+        val prev = actionFactory.createCustomAction(
+            mediaSession, iconPrev, "Назад", ACTION_PREV, Bundle.EMPTY,
+        )
+        val playPause = actionFactory.createCustomAction(
             mediaSession,
             if (isPlaying) iconPause else iconPlay,
             if (isPlaying) "Пауза" else "Играть",
-            Player.COMMAND_PLAY_PAUSE,
+            ACTION_PLAY_PAUSE,
+            Bundle.EMPTY,
         )
-        val next = actionFactory.createMediaAction(
-            mediaSession, iconNext, "Вперёд", Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+        val repeatIcon = when (player.repeatMode) {
+            Player.REPEAT_MODE_ONE -> iconRepeatOne
+            Player.REPEAT_MODE_ALL -> iconRepeat
+            else -> iconRepeatOff
+        }
+        val repeatLabel = when (player.repeatMode) {
+            Player.REPEAT_MODE_ONE -> "Повтор одного"
+            Player.REPEAT_MODE_ALL -> "Повтор всех"
+            else -> "Повтор выключен"
+        }
+        val repeat = actionFactory.createCustomAction(
+            mediaSession, repeatIcon, repeatLabel, ACTION_REPEAT, Bundle.EMPTY,
         )
-        val like = actionFactory.createCustomAction(
-            mediaSession, iconLike, "В избранное", ACTION_LIKE, Bundle.EMPTY,
-        )
-        val shuffle = actionFactory.createMediaAction(
-            mediaSession, iconShuffle, "Перемешать", Player.COMMAND_SET_SHUFFLE_MODE,
-        )
-        val repeat = actionFactory.createMediaAction(
-            mediaSession, iconRepeat, "Повтор", Player.COMMAND_SET_REPEAT_MODE,
-        )
+
+        val actions = ArrayList<NotificationCompat.Action>(5)
+        val compact = ArrayList<Int>(3)
+        actions += like
+        compact += actions.size
+        actions += prev
+        compact += actions.size
+        actions += playPause
+        if (player.hasNextMediaItem()) {
+            compact += actions.size
+            actions += actionFactory.createCustomAction(
+                mediaSession, iconNext, "Вперёд", ACTION_NEXT, Bundle.EMPTY,
+            )
+        }
+        actions += repeat
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
@@ -82,28 +106,17 @@ class VolnaNotificationProvider(
             .setOnlyAlertOnce(true)
             .setOngoing(isPlaying)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .addAction(prev)
-            .addAction(playPause)
-            .addAction(next)
-            .addAction(like)
-            .addAction(shuffle)
-            .addAction(repeat)
-            .setStyle(
-                MediaNotificationCompat.MediaStyle()
-                    .setMediaSession(mediaSession.sessionCompatToken)
-                    .setShowActionsInCompactView(0, 1, 2),
-            )
+        actions.forEach { builder.addAction(it) }
+        builder.setStyle(
+            MediaNotificationCompat.MediaStyle()
+                .setMediaSession(mediaSession.sessionCompatToken)
+                .setShowActionsInCompactView(*compact.take(3).toIntArray()),
+        )
 
         return MediaNotification(NOTIFICATION_ID, builder.build())
     }
 
-    override fun handleCustomCommand(session: MediaSession, action: String, extras: Bundle): Boolean {
-        if (action == ACTION_LIKE) {
-            onLike()
-            return true
-        }
-        return false
-    }
+    override fun handleCustomCommand(session: MediaSession, action: String, extras: Bundle): Boolean = false
 
     private fun ensureChannel() {
         val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -122,5 +135,9 @@ class VolnaNotificationProvider(
         const val CHANNEL_ID = "volna_playback"
         const val NOTIFICATION_ID = 1001
         const val ACTION_LIKE = "com.volna.player.LIKE"
+        const val ACTION_REPEAT = "com.volna.player.REPEAT"
+        const val ACTION_PREV = "com.volna.player.PREV"
+        const val ACTION_PLAY_PAUSE = "com.volna.player.PLAY_PAUSE"
+        const val ACTION_NEXT = "com.volna.player.NEXT"
     }
 }

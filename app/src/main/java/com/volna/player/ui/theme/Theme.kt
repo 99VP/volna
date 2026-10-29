@@ -48,15 +48,15 @@ data class VolnaPalette(
 )
 
 val VolnaPalettes: List<VolnaPalette> = listOf(
-    // Тёмные (5)
-    VolnaPalette("graphite", "Графитово-синяя", 0xFF0F1115, 0xFF141821, 0xFF1C2230, 0xFFE6E9EF, 0xFF8A93A6, 0xFF5B8CFF),
-    VolnaPalette("dark", "Тёмно-серо-красная", 0xFF111113, 0xFF161618, 0xFF1E1E22, 0xFFE7E7E9, 0xFF8C8C95, 0xFFC15A5F),
-    VolnaPalette("olive", "Оливково-серая", 0xFF111310, 0xFF161A14, 0xFF1E241B, 0xFFE7EAE2, 0xFF8F9782, 0xFF9BB85A),
-    VolnaPalette("rose", "Розово-графитовая", 0xFF131013, 0xFF1A151A, 0xFF241C23, 0xFFEFE7EE, 0xFFA08FA0, 0xFFE07A9A),
-    VolnaPalette("lilac", "Лилово-серая", 0xFF121018, 0xFF181522, 0xFF211C2E, 0xFFECE7F4, 0xFF9A90AB, 0xFFA98BE0),
-    // Светлые (5) — под свою тёмную пару
-    VolnaPalette("light-blue", "Светло-холодная", 0xFFE9EEF6, 0xFFF4F7FB, 0xFFDCE4F0, 0xFF1C2130, 0xFF5F6779, 0xFF3F6FC2, light = true),
-    VolnaPalette("light", "Светло-тёплая", 0xFFF2F1EE, 0xFFFBFAF8, 0xFFE9E7E2, 0xFF20201E, 0xFF6D6A63, 0xFFC2603F, light = true),
+    // Пять пар: сверху тёмная, снизу светлая.
+    VolnaPalette("graphite", "Тёмно-синяя", 0xFF0F1115, 0xFF141821, 0xFF1C2230, 0xFFE6E9EF, 0xFF8A93A6, 0xFF5B8CFF),
+    VolnaPalette("dark", "Тёмно-красная", 0xFF111113, 0xFF161618, 0xFF1E1E22, 0xFFE7E7E9, 0xFF8C8C95, 0xFFC15A5F),
+    VolnaPalette("olive", "Тёмно-зелёная", 0xFF111310, 0xFF161A14, 0xFF1E241B, 0xFFE7EAE2, 0xFF8F9782, 0xFF9BB85A),
+    VolnaPalette("rose", "Тёмно-розовая", 0xFF131013, 0xFF1A151A, 0xFF241C23, 0xFFEFE7EE, 0xFFA08FA0, 0xFFE07A9A),
+    VolnaPalette("lilac", "Тёмно-лиловая", 0xFF121018, 0xFF181522, 0xFF211C2E, 0xFFECE7F4, 0xFF9A90AB, 0xFFA98BE0),
+    // Светлые варианты тех же пар.
+    VolnaPalette("light-blue", "Светло-синяя", 0xFFE9EEF6, 0xFFF4F7FB, 0xFFDCE4F0, 0xFF1C2130, 0xFF5F6779, 0xFF3F6FC2, light = true),
+    VolnaPalette("light", "Светло-красная", 0xFFF2F1EE, 0xFFFBFAF8, 0xFFE9E7E2, 0xFF20201E, 0xFF6D6A63, 0xFFC2603F, light = true),
     VolnaPalette("light-green", "Светло-зелёная", 0xFFE9F1E9, 0xFFF4F8F3, 0xFFDDE9DC, 0xFF1E241E, 0xFF5F6B5F, 0xFF3F8F5A, light = true),
     VolnaPalette("light-rose", "Светло-розовая", 0xFFF6EBEF, 0xFFFCF5F7, 0xFFEFDDE3, 0xFF2A1E24, 0xFF755A64, 0xFFD2678C, light = true),
     VolnaPalette("light-lilac", "Светло-лиловая", 0xFFF0ECF7, 0xFFF9F6FC, 0xFFE4DDF0, 0xFF231E2E, 0xFF6A6379, 0xFF9A7BD0, light = true),

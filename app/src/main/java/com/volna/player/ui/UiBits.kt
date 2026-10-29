@@ -88,6 +88,8 @@ fun ExpandableSection(
 @Composable
 fun PlaylistArtwork(playlist: Playlist, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(14.dp)
+    val covers = playlist.tracks.take(3).map { it.artworkUri }
+    val count = playlist.tracks.size
     Box(modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceVariant)) {
         val custom = playlist.artworkUri
         if (!custom.isNullOrBlank()) {
@@ -97,20 +99,33 @@ fun PlaylistArtwork(playlist: Playlist, modifier: Modifier = Modifier) {
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
             )
-        } else {
-            val covers = playlist.tracks.take(3).map { it.artworkUri }
-            Column(Modifier.fillMaxSize()) {
+        } else when (count) {
+            0, 1 -> MosaicCell(covers.firstOrNull(), Modifier.fillMaxSize())
+            2 -> Row(Modifier.fillMaxSize()) {
+                MosaicCell(covers.getOrNull(0), Modifier.weight(1f).fillMaxHeight())
+                MosaicCell(covers.getOrNull(1), Modifier.weight(1f).fillMaxHeight())
+            }
+            else -> Column(Modifier.fillMaxSize()) {
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     MosaicCell(covers.getOrNull(0), Modifier.weight(1f).fillMaxHeight())
                     MosaicCell(covers.getOrNull(1), Modifier.weight(1f).fillMaxHeight())
                 }
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     MosaicCell(covers.getOrNull(2), Modifier.weight(1f).fillMaxHeight())
-                    CountCell(playlist.tracks.size, Modifier.weight(1f).fillMaxHeight())
+                    if (count > 3) {
+                        CountCell(count, Modifier.weight(1f).fillMaxHeight())
+                    } else {
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                        )
+                    }
                 }
             }
         }
-        if (!custom.isNullOrBlank() && playlist.tracks.size > 3) {
+        if (!custom.isNullOrBlank() && count > 3) {
             Box(
                 Modifier
                     .align(Alignment.BottomEnd)
@@ -120,7 +135,7 @@ fun PlaylistArtwork(playlist: Playlist, modifier: Modifier = Modifier) {
                     .padding(horizontal = 5.dp, vertical = 1.dp),
             ) {
                 Text(
-                    "+${(playlist.tracks.size - 3).coerceAtMost(99)}",
+                    "+${(count - 3).coerceAtMost(99)}",
                     color = Color.White,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,

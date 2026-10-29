@@ -47,7 +47,27 @@ class MainActivity : ComponentActivity() {
         if (data.scheme != "volna" || data.host != "watch") return null
         val url = data.getQueryParameter("url")
         if (url.isNullOrBlank()) return null
-        val seconds = data.getQueryParameter("t")?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
-        return WatchLink(url = url, positionMs = seconds * 1000L)
+        val parsed = runCatching { android.net.Uri.parse(url) }.getOrNull() ?: return null
+        val scheme = parsed.scheme?.lowercase()
+        if (scheme != "http" && scheme != "https") return null
+        val host = parsed.host?.lowercase().orEmpty()
+        if (host.isBlank()) return null
+        val trusted = scheme == "https" && TRUSTED_WATCH_HOSTS.any {
+            host == it || host.endsWith(".$it")
+        }
+        val seconds = data.getQueryParameter("t")
+            ?.toLongOrNull()
+            ?.coerceIn(0L, 6L * 60L * 60L) ?: 0L
+        return WatchLink(
+            url = url,
+            positionMs = seconds * 1000L,
+            external = !trusted,
+        )
+    }
+
+    private companion object {
+        val TRUSTED_WATCH_HOSTS = listOf(
+            "youtube.com", "youtu.be", "soundcloud.com", "bandcamp.com",
+        )
     }
 }

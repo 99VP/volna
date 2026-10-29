@@ -28,7 +28,7 @@ android {
         minSdk = 29
         targetSdk = 35
         versionCode = 10000 + (buildId.toIntOrNull() ?: 0)
-        versionName = "1.0.0"
+        versionName = "1.0.11"
         buildConfigField("String", "BUILD_ID", "\"$buildId\"")
         vectorDrawables { useSupportLibrary = true }
 
@@ -149,4 +149,5 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.2")
+
 }

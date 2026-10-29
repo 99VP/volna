@@ -148,6 +148,12 @@ class LibraryStore(context: Context) {
         return list
     }
 
+    fun removeHiddenByUri(uri: String): List<Track> {
+        val list = hiddenLocal().filterNot { it.localUri == uri }
+        prefs.edit().putString(KEY_HIDDEN_LOCAL, tracksToJson(list).toString()).apply()
+        return list
+    }
+
     // ---- Правки локальных треков -----------------------------------------
 
     fun localEdits(): Map<String, LocalEdit> {
@@ -222,8 +228,31 @@ class LibraryStore(context: Context) {
 
     fun isDownloaded(track: Track): Boolean = downloaded().containsKey(downloadKey(track))
 
+    fun removeDownloadedByUri(uri: String): Map<String, String> {
+        val map = downloaded().filterValues { it != uri }
+        val obj = JSONObject()
+        for ((key, value) in map) obj.put(key, value)
+        prefs.edit().putString(KEY_DOWNLOADED, obj.toString()).apply()
+        return map
+    }
+
     private fun downloadKey(track: Track): String =
         track.pageUrl ?: track.streamUrl ?: track.id
+
+    /** Убирает трек из избранного, истории и всех плейлистов. */
+    fun removeTrackFromLibrary(track: Track) {
+        val fav = favorites().filterNot { sameTrack(it, track) }
+        val hist = history().filterNot { sameTrack(it, track) }
+        val lists = playlists()
+        for (playlist in lists) {
+            playlist.tracks.removeAll { sameTrack(it, track) }
+        }
+        prefs.edit()
+            .putString(KEY_FAV, tracksToJson(fav).toString())
+            .putString(KEY_HIST, tracksToJson(hist).toString())
+            .apply()
+        savePlaylists(lists)
+    }
 
     /** Полная очистка избранного и плейлистов. */
     fun clear() {

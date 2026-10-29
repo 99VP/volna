@@ -94,11 +94,17 @@ object UpdateDownloadManager {
         digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
     }.getOrNull()
 
-    /** Проверяем package name, версию, SHA-256 из релиза и подпись.
-     *  SHA-256 — страховка на устройствах, где PackageManager не отдаёт
-     *  signingInfo для ещё не установленного APK. */
+    private val RELEASE_CERT_SHA256 = setOf(
+        "9c00518dbe411703a71e987496f4b1aa57bbb58b36175e59dbf583e1845f4c45",
+    )
+
+    private val verifyCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
     private fun isNewerApk(context: Context, file: File, expectedSha: String): Boolean {
         if (!file.exists() || file.length() <= 0L) return false
+        val cacheKey = "${file.absolutePath}|${file.length()}|${file.lastModified()}|$expectedSha"
+        verifyCache[cacheKey]?.let { return it }
+
         val pm = context.packageManager
         val archive = runCatching {
             pm.getPackageArchiveInfo(file.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
@@ -106,58 +112,23 @@ object UpdateDownloadManager {
         if (archive.packageName != context.packageName) return false
         if (archive.longVersionCode <= installedVersionCode(context)) return false
 
+        val archiveSigners = signerDigests(archive)
+        val signedByReleaseKey = archiveSigners.any { it in RELEASE_CERT_SHA256 }
+        if (!signedByReleaseKey) return false
+
         val installed = runCatching {
             pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
         }.getOrNull()
         val installedSigners = signerDigests(installed)
-        val archiveSigners = signerDigests(archive)
         val signatureOk = installedSigners.isNotEmpty() &&
             archiveSigners.isNotEmpty() &&
             installedSigners == archiveSigners
         val hashOk = expectedSha.isNotBlank() &&
             sha256(file).equals(expectedSha, ignoreCase = true)
-        return signatureOk || hashOk
-    }
-
-    fun enqueue(context: Context, info: UpdateInfo): Long {
-        val url = info.apkUrl ?: throw IllegalStateException("В релизе нет APK")
-        val dm = context.getSystemService(DownloadManager::class.java)
-            ?: throw IllegalStateException("DownloadManager недоступен")
-
-        // Если загрузка уже идёт, второй раз её не создаём: иначе в шторке
-        // появляются и пропадают уведомления, а на некоторых прошивках — звук.
-        val runningId = currentDownloadId(context)
-        if (runningId > 0L && rawState(context, runningId) == State.RUNNING) {
-            return runningId
-        }
-
-        // Старую загрузку (например, предыдущей сборки) убираем, чтобы она
-        // не висела в уведомлениях и не путалась с новой.
-        val oldId = currentDownloadId(context)
-        if (oldId > 0L) runCatching { dm.remove(oldId) }
-
-        val file = expectedFile(context, info)
-        file.parentFile?.mkdirs()
-        val request = DownloadManager.Request(Uri.parse(url))
-            .setTitle("Обновление Волны")
-            .setDescription("Скачивание обновления")
-            .setMimeType("application/vnd.android.package-archive")
-            // Системное уведомление скрыто: своё, тихое, показывает приложение.
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_HIDDEN)
-            .setDestinationInExternalFilesDir(
-                context,
-                Environment.DIRECTORY_DOWNLOADS,
-                "volna-update/${file.name}",
-            )
-            .setAllowedOverMetered(true)
-            .setAllowedOverRoaming(false)
-        val id = dm.enqueue(request)
-        prefs(context).edit()
-            .putLong("downloadId", id)
-            .putString("downloadPath", file.absolutePath)
-            .apply()
-        DownloadNotifications.started(context)
-        return id
+        val result = signatureOk || hashOk
+        if (verifyCache.size > 8) verifyCache.clear()
+        verifyCache[cacheKey] = result
+        return result
     }
 
     /** Скачивание APK через обход с прогрессом, проверкой размера, SHA-256 и подписи. */
@@ -276,24 +247,6 @@ object UpdateDownloadManager {
         return builder.build()
     }
 
-    /** Подробная причина сбоя системной загрузки — чтобы не гадать. */
-    fun failureReason(context: Context): String {
-        val id = currentDownloadId(context)
-        if (id <= 0L) return "загрузка не создана"
-        val dm = context.getSystemService(DownloadManager::class.java) ?: return "нет DownloadManager"
-        val cursor = dm.query(DownloadManager.Query().setFilterById(id)) ?: return "нет данных"
-        return cursor.use {
-            if (!it.moveToFirst()) return@use "загрузка не найдена"
-            val status = it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
-            val reason = it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
-            val bytes = it.getLong(
-                it.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR),
-            )
-            val total = it.getLong(it.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
-            "статус $status, причина $reason, $bytes из $total байт"
-        }
-    }
-
     /** Убирает старые/недокачанные APK, чтобы они не занимали десятки мегабайт. */
     fun cleanupOld(context: Context) {
         val dir = File(
@@ -374,8 +327,12 @@ object UpdateDownloadManager {
         }
     }
 
-    fun installCurrent(context: Context, info: UpdateInfo): InstallResult {
-        if (!isReadyFor(context, info)) return InstallResult.STALE
+    fun installCurrent(
+        context: Context,
+        info: UpdateInfo,
+        verified: Boolean = false,
+    ): InstallResult {
+        if (!verified && !isReadyFor(context, info)) return InstallResult.STALE
         if (!context.packageManager.canRequestPackageInstalls()) {
             runCatching {
                 context.startActivity(
@@ -407,7 +364,4 @@ object UpdateDownloadManager {
             InstallResult.FAILED
         }
     }
-
-    fun versionLabel(info: UpdateInfo): String =
-        "${info.version} · ${info.buildId.ifBlank { BuildConfig.BUILD_ID }}"
 }

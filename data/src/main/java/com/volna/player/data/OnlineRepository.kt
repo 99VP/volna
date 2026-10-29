@@ -52,6 +52,26 @@ object OnlineRepository {
 
     // ---- Поиск -----------------------------------------------------------
 
+    private val YOUTUBE_LINK = Regex(
+        """(?i)(?:https?://)?(?:www\.|m\.|music\.)?(?:youtube\.com/(?:watch\?(?:[^\s]*&)?v=|shorts/|embed/|live/)|youtu\.be/)([A-Za-z0-9_-]{11})""",
+    )
+
+    /**
+     * Достаёт ссылку из строки поиска. Понимает youtu.be, music.youtube.com,
+     * watch?v=, shorts, embed и просто 11-символьный id.
+     */
+    fun linkFromInput(input: String): String? {
+        val text = input.trim()
+        if (text.isEmpty()) return null
+        val id = YOUTUBE_LINK.find(text)?.groupValues?.getOrNull(1)
+        if (!id.isNullOrBlank()) return "https://www.youtube.com/watch?v=$id"
+        if (text.startsWith("http://") || text.startsWith("https://")) return text
+        if (text.matches(Regex("[A-Za-z0-9_-]{11}"))) {
+            return "https://www.youtube.com/watch?v=$text"
+        }
+        return null
+    }
+
     suspend fun search(
         service: StreamingService,
         query: String,
@@ -67,12 +87,25 @@ object OnlineRepository {
             searchCache.remove(cacheKey)
         }
         val first = searchRaw(service, query, limit)
-        val filtered = first.filter { looksLikeSong(it) }
+        val filtered = first.filter { looksLikeSong(it, maxSec = 20 * 60L) }
         val chosen = if (filtered.size >= 5) {
             filtered
         } else {
             val extra = searchRaw(service, "$query трек", limit)
-            val merged = dedupe(first + extra).filter { looksLikeSong(it) }
+            // Если музыкальный каталог не дал результат, ищем и в обычном
+            // YouTube: там находятся старые, живые и неофициальные записи.
+            val broad = if (service.serviceId == ServiceList.YouTube.serviceId) {
+                runCatching {
+                    searchRaw(service, query, limit, musicOnly = false)
+                }.getOrDefault(emptyList())
+                    // Обычный YouTube даёт влоги/обзоры/летсплеи: режем их тем
+                    // же музыкальным фильтром, что и основной поиск.
+                    .filter { !isVideoLike(it.title) && !isVideoLike(it.artist) }
+            } else {
+                emptyList()
+            }
+            val merged = dedupe(first + extra + broad)
+                .filter { looksLikeSong(it, maxSec = 20 * 60L) }
             if (merged.isNotEmpty()) merged else dedupe(first).filter { looksLikeSong(it) }
         }
         val result = spread(
@@ -123,31 +156,15 @@ object OnlineRepository {
             result
         }
 
-    /** Совпадение с запросом важнее «красивого» названия канала. */
-    private fun songPriority(t: Track, query: String? = null): Int {
-        var p = 0
-        if (!query.isNullOrBlank()) {
-            val q = query.lowercase().replace('ё', 'е').trim()
-            val title = t.title.lowercase().replace('ё', 'е')
-            val artist = t.artist.lowercase().replace('ё', 'е')
-            when {
-                title == q -> p += 8
-                title.startsWith(q) -> p += 4
-                title.contains(q) -> p += 2
-            }
-            val tokens = q.split(Regex("\\s+")).filter { it.length >= 3 }
-            p += tokens.count { title.contains(it) } * 2
-            p += tokens.count { artist.contains(it) } * 2
-        }
-        if (t.artist.lowercase().contains("topic")) p += 1
-        if (t.title.contains(" - ")) p += 1
-        return p
-    }
-
-    private fun searchRaw(service: StreamingService, query: String, limit: Int): List<Track> {
+    private fun searchRaw(
+        service: StreamingService,
+        query: String,
+        limit: Int,
+        musicOnly: Boolean = true,
+    ): List<Track> {
         // Для YouTube ищем именно в разделе «Музыка» (music_songs): так в
         // выдачу не попадают подкасты, плейлисты и обычные видео.
-        val extractor = if (service.serviceId == ServiceList.YouTube.serviceId) {
+        val extractor = if (service.serviceId == ServiceList.YouTube.serviceId && musicOnly) {
             runCatching {
                 service.getSearchExtractor(
                     query,
@@ -362,130 +379,6 @@ object OnlineRepository {
         return score
     }
 
-    // ---- Факторы стиля ---------------------------------------------------
-
-    private val VIDEO_WORDS = listOf(
-        "vlog", "влог", "unboxing", "распаковка", "челлендж", "challenge", "prank",
-        "обзор", "review", "reaction", "реакция", "interview", "интервью",
-        "podcast", "подкаст", "episode", "эпизод", "trailer", "трейлер",
-        "shorts", "тикток", "tiktok", "gameplay", "let's play", "летсплей",
-        "recap", "новости", "news",
-        "clone hero", "leaderboard", "leaderboards", "beat saber", "beatmap",
-        "full combo", "osu!", "playthrough",
-        "клип", "премьера", "premiere", "official video", "music video",
-        "video", "видео", "футаж", "врек",
-        // стендапы и разговорные форматы
-        "стендап", "стенд-ап", "стенд ап", "stand-up", "standup", "comedy",
-        "комеди", "комик", "импровизац", "монолог", "скетч", "sketch",
-        "ток-шоу", "talk show", "ток шоу", "передач", "выпуск", "лекц", "вебинар",
-        "озвучк", "репортаж", "эфир", "телеканал", "разговор",
-        "аудиокниг", "audiobook", "радиопередач", "радиоэфир",
-    )
-
-    private fun isVideoLike(text: String): Boolean {
-        val t = text.lowercase()
-        return VIDEO_WORDS.any { t.contains(it) }
-    }
-
-    /** Годится ли как песня: и название, и канал должны быть «музыкальными». */    private fun looksLikeSong(
-        t: Track,
-        maxSec: Long = MAX_SONG_SEC,
-        requireSongSignal: Boolean = false,
-    ): Boolean {
-        if (!MusicFilter.isSong(t.title, t.durationMs / 1000, maxSec)) return false
-        if (isVideoLike(t.title) || isVideoLike(t.artist)) return false
-        if (MusicFilter.isJunkText(t.artist)) return false
-        if (MusicFilter.isKidText(t.artist)) return false
-        if (MusicFilter.isBlockedChannel(t.artist)) return false
-        // Для «сырых» рекомендаций YouTube требуем явный музыкальный признак.
-        // Для поиска music_songs и чартов это не нужно: там уже только музыка.
-        if (requireSongSignal && t.source == TrackSource.YOUTUBE && !isSongSignal(t)) {
-            return false
-        }
-        return true
-    }
-
-    /** Совпадают ли имена исполнителей (грубо, по вхождению). */
-    private fun matchArtist(a: String, b: String): Boolean {
-        if (a.isBlank() || b.isBlank()) return false
-        if (a.length < 3 || b.length < 3) return a == b
-        return a.contains(b) || b.contains(a)
-    }
-
-    /** Признак «это песня», а не видео: официальный topic-канал или формат «Исполнитель - Название». */
-    private fun isSongSignal(t: Track): Boolean =
-        t.artist.lowercase().contains("topic") || MusicFilter.songLike(t.title)
-
-    private fun isLikelySong(t: Track): Boolean = looksLikeSong(t)
-
-    /**
-     * Оценка трека по факторам стиля. Совпадения слов в названии НЕ используются:
-     * только исполнитель, язык, настроение/жанр, характер звука, эпоха, длина.
-     * Если с профилем нет ни одного общего фактора — это «солянка», сильный минус.
-     */
-    private fun factorScore(
-        track: Track,
-        artistKeys: Set<String>,
-        moods: Set<String>,
-        contextMoods: Set<String>,
-        sounds: Set<String>,
-        years: List<Int>,
-        preferRu: Boolean,
-        languageFilter: Int,
-        heard: Set<String>,
-        scripts: Set<String> = emptySet(),
-        genres: Set<String> = emptySet(),
-    ): Double {
-        var s = 0.0
-        val artist = track.artist.lowercase()
-        if (artistKeys.any { matchArtist(it, artist) }) s += 2.4
-        if (artist.contains("topic")) s += 0.5
-
-        val ru = MusicFilter.isCyrillic(track.title + " " + track.artist)
-        when (languageFilter) {
-            0 -> if (ru) s += 1.6 else s -= 2.0
-            1 -> if (!ru) s += 1.6 else s -= 2.0
-            else -> if (ru == preferRu) s += 1.2 else s -= 0.8
-        }
-
-        val text = track.title + " " + track.artist
-        val candScript = MusicFilter.scriptOf(text)
-        val candGenres = MusicFilter.genreHints(text)
-        if (scripts.isNotEmpty() && candScript != "other" && candScript !in scripts) {
-            s -= 2.0
-        }
-        if (MusicFilter.genreConflict(genres, candGenres)) {
-            s -= 4.0
-        } else if (genres.isNotEmpty() && candGenres.isNotEmpty() &&
-            candGenres.intersect(genres).isEmpty()
-        ) {
-            s -= 1.5
-        }
-        val candMoods = MusicFilter.moods(text)
-        val moodOverlap = candMoods.intersect(moods)
-        s += moodOverlap.size.coerceAtMost(3) * 1.5
-        s += candMoods.intersect(contextMoods).size.coerceAtMost(2) * 0.7
-
-        val candSounds = MusicFilter.soundTags(text)
-        val soundOverlap = candSounds.intersect(sounds)
-        s += soundOverlap.size.coerceAtMost(2) * 0.9
-
-        val y = MusicFilter.yearIn(track.title)
-        if (y != null && years.isNotEmpty() && years.any { abs(it - y) <= 3 }) s += 0.8
-
-        // связность стиля: хотя бы один общий фактор, иначе резко вниз
-        val shared = moodOverlap.isNotEmpty() || soundOverlap.isNotEmpty() ||
-            artistKeys.any { matchArtist(it, artist) }
-        if (!shared && (moods.isNotEmpty() || sounds.isNotEmpty())) s -= 3.0
-
-        if (signature(track) in heard) s -= 0.8
-        val sec = track.durationMs / 1000
-        if (sec in 100..420) s += 0.4
-        if (sec > 480) s -= 1.0
-        s += Random.nextDouble() * 0.35
-        return s
-    }
-
     // ---- Похожие (один стиль, разные песни) ------------------------------
 
     suspend fun related(track: Track): List<Track> = withContext(Dispatchers.IO) {
@@ -504,18 +397,23 @@ object OnlineRepository {
         }
         val service = runCatching { NewPipe.getServiceByUrl(url) }.getOrNull()
             ?: return@withContext emptyList()
-        val info = StreamInfo.getInfo(service, url)
+        val info = runCatching { StreamInfo.getInfo(service, url) }.getOrNull()
 
-        val artist = (info.uploaderName ?: track.artist).orEmpty()
-        val tags = runCatching { info.tags }.getOrDefault(emptyList()).map { it.lowercase() }
-        val category = runCatching { info.category }.getOrDefault("").orEmpty()
-        val text = track.title + " " + artist + " " + tags.joinToString(" ") + " " + category
+        val artist = (info?.uploaderName ?: track.artist).orEmpty()
+        val tags = info?.let {
+            runCatching { it.tags }.getOrDefault(emptyList())
+        }.orEmpty().map { it.lowercase() }
+        val category = info?.let {
+            runCatching { it.category }.getOrDefault("").orEmpty()
+        }.orEmpty()
+        val seedTitle = track.title.ifBlank { info?.name.orEmpty() }
+        val text = seedTitle + " " + artist + " " + tags.joinToString(" ") + " " + category
         val moods = MusicFilter.moods(text)
         val sounds = MusicFilter.soundTags(text)
-        val ru = MusicFilter.isCyrillic(track.title + " " + artist)
+        val ru = MusicFilter.isCyrillic(seedTitle + " " + artist)
         val seedScript = MusicFilter.scriptOf(text)
         val seedGenres = MusicFilter.genreHints(text)
-        val years = listOfNotNull(MusicFilter.yearIn(track.title))
+        val years = listOfNotNull(MusicFilter.yearIn(seedTitle))
         val artistKeys = HashSet<String>()
         artistKeys.add(artist.lowercase())
         for (w in Regex("[\\p{L}\\p{N}]+").findAll(artist.lowercase())) {
@@ -528,7 +426,7 @@ object OnlineRepository {
             for (t in items) {
                 if (t.id == track.id) continue
                 if (signature(t) == seedSig) continue
-                if (!looksLikeSong(t, requireSongSignal = requireSignal)) continue
+                if (!looksLikeSong(t, maxSec = 20 * 60L, requireSongSignal = requireSignal)) continue
                 if (MusicFilter.genreConflict(
                         seedGenres,
                         MusicFilter.genreHints(t.title + " " + t.artist),
@@ -543,11 +441,24 @@ object OnlineRepository {
         // 1) рекомендации YouTube (совместные прослушивания) - здесь могут
         //    попадаться обычные видео, поэтому нужен музыкальный признак.
         addAll(
-            info.relatedStreams.filterIsInstance<StreamInfoItem>().map { it.toTrack(service) },
+            info?.relatedStreams
+                .orEmpty()
+                .filterIsInstance<StreamInfoItem>()
+                .map { it.toTrack(service) },
             requireSignal = true,
         )
-        // 2) другие песни этого же исполнителя (поиск music_songs уже музыкальный)
-        if (artist.isNotBlank()) addAll(searchRaw(service, artist, 25))
+        // 2) треки этого исполнителя и совпадения по названию. Это тот же
+        //    поиск и тот же factorScore ниже, просто расширяем источник данных
+        //    для песен, открытых по ссылке.
+        val queries = LinkedHashSet<String>()
+        if (artist.isNotBlank()) {
+            queries += artist
+            if (seedTitle.isNotBlank()) queries += "$artist $seedTitle"
+        }
+        if (seedTitle.isNotBlank()) queries += seedTitle
+        for (query in queries) {
+            addAll(search(service, query, 25))
+        }
 
         val scored = pool.values
             .mapNotNull { t ->
@@ -743,11 +654,6 @@ object OnlineRepository {
         return spread(capPerArtist(dedupe(fresh + familiar), maxPerArtist(taste.diversity))).take(60)
     }
 
-    fun isSupportedUrl(text: String): Boolean {
-        if (!text.startsWith("http://") && !text.startsWith("https://")) return false
-        return runCatching { NewPipe.getServiceByUrl(text) }.isSuccess
-    }
-
     // ---- Потоки ----------------------------------------------------------
 
     suspend fun resolve(pageUrl: String, preferM4a: Boolean = false): Resolved = withContext(Dispatchers.IO) {
@@ -777,27 +683,89 @@ object OnlineRepository {
      * Поток для скачивания: HLS-плейлист нельзя сохранить одним файлом,
      * поэтому при необходимости берём progressive-версию с YouTube.
      */
-    suspend fun resolveForDownload(pageUrl: String, title: String): Resolved =
+    suspend fun resolveForDownload(pageUrl: String, title: String, artist: String = ""): Resolved =
         withContext(Dispatchers.IO) {
-            val primary = runCatching { resolve(pageUrl, preferM4a = true) }.getOrNull()
-            if (primary != null && !primary.isHls) return@withContext primary
+            val primary = runCatching { resolveDownloadSource(pageUrl, title) }.getOrNull()
+            if (primary != null) return@withContext primary
 
-            val query = title.substringBefore("(").substringBefore("[").trim()
+            val clean = title.substringBefore("(").substringBefore("[").trim()
                 .ifBlank { title }
-            val results = runCatching {
-                search(ServiceList.YouTube, query, 8)
-            }.getOrDefault(emptyList())
-            for (track in results) {
-                val page = track.pageUrl ?: continue
-                val resolved = runCatching { resolve(page, preferM4a = true) }.getOrNull()
-                if (resolved != null && !resolved.isHls && resolved.url.isNotBlank()) {
-                    return@withContext resolved
+            val queries = LinkedHashSet<String>()
+            if (clean.isNotBlank()) queries += clean
+            if (artist.isNotBlank() && clean.isNotBlank()) queries += "$artist $clean"
+            if (artist.isNotBlank()) queries += artist
+            for (query in queries) {
+                val results = runCatching {
+                    search(ServiceList.YouTube, query, 10)
+                }.getOrDefault(emptyList())
+                for (track in results) {
+                    val page = track.pageUrl ?: continue
+                    val resolved = runCatching {
+                        resolveDownloadSource(page, track.title)
+                    }.getOrNull()
+                    if (resolved != null) return@withContext resolved
                 }
             }
-            if (primary != null) {
-                throw IOException("Источник отдаёт HLS — скачивание не поддерживается")
+            throw IOException("Источник отдаёт только HLS или аудиопоток недоступен")
+        }
+
+    /**
+     * Пытается получить именно progressive-поток для скачивания.
+     * Если аудио есть только в HLS, берём progressive-видео с дорожкой звука
+     * и сохраняем его как аудиофайл — так скачивание работает и для ссылок.
+     */
+    private suspend fun resolveDownloadSource(pageUrl: String, fallbackTitle: String): Resolved? =
+        withContext(Dispatchers.IO) {
+            val service = runCatching { NewPipe.getServiceByUrl(pageUrl) }.getOrNull()
+                ?: return@withContext null
+            val info = runCatching { StreamInfo.getInfo(service, pageUrl) }.getOrNull()
+                ?: return@withContext null
+            val title = info.name.orEmpty().ifBlank { fallbackTitle }
+            val artist = info.uploaderName.orEmpty()
+            val duration = info.duration.coerceAtLeast(0L) * 1000L
+            val thumb = info.thumbnails?.lastOrNull()?.url
+
+            val audio = info.audioStreams
+                .asSequence()
+                .filter {
+                    it.isUrl && !it.url.isNullOrBlank() &&
+                        it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP
+                }
+                .filter {
+                    val mime = it.format?.mimeType.orEmpty()
+                    mime.contains("mp4") || mime.contains("m4a") || mime.contains("mpeg")
+                }
+                .maxByOrNull { it.averageBitrate.coerceAtLeast(0) + it.bitrate.coerceAtLeast(0) }
+            if (audio != null) {
+                return@withContext Resolved(
+                    url = audio.url.orEmpty(),
+                    mimeType = audio.format?.mimeType ?: "audio/mp4",
+                    title = title,
+                    artist = artist,
+                    durationMs = duration,
+                    thumbUrl = thumb,
+                )
             }
-            throw IOException("Не удалось получить аудиопоток")
+
+            val video = info.videoStreams
+                .asSequence()
+                .filter {
+                    it.isUrl && !it.url.isNullOrBlank() && !it.isVideoOnly &&
+                        it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP
+                }
+                .filter { it.format?.mimeType.orEmpty().contains("mp4") }
+                .maxByOrNull { it.height.toLong() * it.width }
+            if (video != null) {
+                return@withContext Resolved(
+                    url = video.url.orEmpty(),
+                    mimeType = "audio/mp4",
+                    title = title,
+                    artist = artist,
+                    durationMs = duration,
+                    thumbUrl = thumb,
+                )
+            }
+            null
         }
 
     data class Resolved(
@@ -1008,16 +976,6 @@ object OnlineRepository {
         },
     )
 
-    /**
-     * Дедупликация: точное совпадение «подписи» песни. Подпись уже отбрасывает
-     * варианты (slowed/remix/feat/кавер), поэтому дубликаты склеиваются, а
-     * разные песни с общим началом названия — нет.
-     */
-    fun dedupeFuzzy(tracks: List<Track>): List<Track> = dedupe(tracks)
-
-    /** То же самое: склейка вариантов одной песни по подписи. */
-    fun dedupeByCore(tracks: List<Track>): List<Track> = dedupe(tracks)
-
     fun dedupe(tracks: List<Track>): List<Track> {
         val out = ArrayList<Track>(tracks.size)
         for (t in tracks) {
@@ -1079,5 +1037,4 @@ object OnlineRepository {
         return out
     }
 
-    fun key(track: Track): String = track.localUri ?: track.pageUrl ?: track.id
 }

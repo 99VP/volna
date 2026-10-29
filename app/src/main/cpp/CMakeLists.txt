@@ -11,4 +11,9 @@ target_include_directories(volna_byedpi PRIVATE byedpi)
 target_compile_options(volna_byedpi PRIVATE -std=c99 -O2 -D_DEFAULT_SOURCE)
 target_compile_definitions(volna_byedpi PRIVATE ANDROID_APP)
 
+target_link_options(volna_byedpi PRIVATE
+    -Wl,-z,max-page-size=16384
+    -Wl,-z,common-page-size=16384
+)
+
 target_link_libraries(volna_byedpi PRIVATE android log)

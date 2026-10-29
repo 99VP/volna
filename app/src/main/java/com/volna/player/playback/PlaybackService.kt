@@ -80,6 +80,9 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        setMediaNotificationProvider(
+            VolnaNotificationProvider(this) { item -> isFavoriteItem(item) },
+        )
         diag("onCreate")
         // Если процесс был перезапущен системой для фонового воспроизведения,
         // локальный обход нужно поднять заново.
@@ -233,8 +236,10 @@ class PlaybackService : MediaSessionService() {
                     val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
                         .buildUpon()
                         .add(SessionCommand(ACTION_LIKE, Bundle.EMPTY))
-                        .add(SessionCommand(ACTION_SHUFFLE, Bundle.EMPTY))
                         .add(SessionCommand(ACTION_REPEAT, Bundle.EMPTY))
+                        .add(SessionCommand(VolnaNotificationProvider.ACTION_PREV, Bundle.EMPTY))
+                        .add(SessionCommand(VolnaNotificationProvider.ACTION_PLAY_PAUSE, Bundle.EMPTY))
+                        .add(SessionCommand(VolnaNotificationProvider.ACTION_NEXT, Bundle.EMPTY))
                         .build()
                     return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                         .setAvailableSessionCommands(commands)
@@ -252,11 +257,6 @@ class PlaybackService : MediaSessionService() {
                             toggleFavorite()
                             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                         }
-                        ACTION_SHUFFLE -> {
-                            exoPlayer?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled }
-                            refreshButtons()
-                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-                        }
                         ACTION_REPEAT -> {
                             exoPlayer?.let {
                                 it.repeatMode = when (it.repeatMode) {
@@ -266,6 +266,28 @@ class PlaybackService : MediaSessionService() {
                                 }
                             }
                             refreshButtons()
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+                        VolnaNotificationProvider.ACTION_PREV -> {
+                            exoPlayer?.let {
+                                if (it.hasPreviousMediaItem()) {
+                                    it.seekToPreviousMediaItem()
+                                } else {
+                                    it.seekTo(0L)
+                                }
+                            }
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+                        VolnaNotificationProvider.ACTION_PLAY_PAUSE -> {
+                            exoPlayer?.let {
+                                if (it.isPlaying) it.pause() else it.play()
+                            }
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+                        VolnaNotificationProvider.ACTION_NEXT -> {
+                            exoPlayer?.let {
+                                if (it.hasNextMediaItem()) it.seekToNextMediaItem()
+                            }
                             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                         }
                     }
@@ -350,9 +372,12 @@ class PlaybackService : MediaSessionService() {
         )
     }
 
+    private fun isFavoriteItem(item: MediaItem): Boolean =
+        runCatching { LibraryStore(this).isFavorite(trackFromItem(item)) }.getOrDefault(false)
+
     private fun isFavoriteFor(p: Player?): Boolean {
         val item = p?.currentMediaItem ?: return false
-        return runCatching { LibraryStore(this).isFavorite(trackFromItem(item)) }.getOrDefault(false)
+        return isFavoriteItem(item)
     }
 
     private fun likeButton(filled: Boolean): CommandButton = CommandButton.Builder(
@@ -397,6 +422,7 @@ class PlaybackService : MediaSessionService() {
             ).show()
         }
         refreshButtons()
+        runCatching { mediaSession?.let { onUpdateNotification(it) } }
     }
 
     private fun openAppIntent(): PendingIntent {
@@ -438,7 +464,6 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         const val ACTION_LIKE = "com.volna.player.LIKE"
-        const val ACTION_SHUFFLE = "com.volna.player.SHUFFLE"
         const val ACTION_REPEAT = "com.volna.player.REPEAT"
     }
 }

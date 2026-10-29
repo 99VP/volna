@@ -2,7 +2,6 @@ package com.volna.player.player
 
 import android.app.Application
 import android.content.ComponentName
-import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -34,6 +33,9 @@ import com.volna.player.update.DownloadNotifications
 import com.volna.player.net.BypassLog
 import com.volna.player.update.UpdateDownloadManager
 import com.volna.player.update.UpdateInfo
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,30 +43,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.schabi.newpipe.extractor.ServiceList
-
-data class NowPlaying(
-    val id: String,
-    val title: String,
-    val artist: String,
-    val album: String,
-    val artworkUri: String?,
-    val isLocal: Boolean = false,
-)
-
-data class QueueEntry(
-    val id: String,
-    val title: String,
-    val artist: String,
-    val artworkUri: String?,
-    val isLocal: Boolean = false,
-)
-
-data class TrendFolder(
-    val id: String,
-    val title: String,
-    val subtitle: String,
-)
 
 /** Тренды обновляем не чаще раза в 6 часов, если пользователь не нажал «Обновить». */
 private const val TREND_TTL_MS = 6 * 60 * 60 * 1000L
@@ -125,6 +105,15 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val _downloadTrackId = MutableStateFlow<String?>(null)
     val downloadTrackId: StateFlow<String?> = _downloadTrackId.asStateFlow()
 
+    private var downloadJob: Job? = null
+    private var downloadGeneration = 0
+
+    private val _similarLoading = MutableStateFlow(false)
+    val similarLoading: StateFlow<Boolean> = _similarLoading.asStateFlow()
+
+    private val _similarActive = MutableStateFlow(false)
+    val similarActive: StateFlow<Boolean> = _similarActive.asStateFlow()
+
     private val _exporting = MutableStateFlow(false)
     val exporting: StateFlow<Boolean> = _exporting.asStateFlow()
 
@@ -164,9 +153,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val _downloadProgress = MutableStateFlow<Float?>(null)
     val downloadProgress: StateFlow<Float?> = _downloadProgress.asStateFlow()
 
-    /** Короткое сообщение о скачивании трека: видно в плеере, не только в тосте. */
-    private val _downloadStatus = MutableStateFlow<String?>(null)
-    val downloadStatus: StateFlow<String?> = _downloadStatus.asStateFlow()
+    private val _confirmRemoveDownload = MutableStateFlow<Track?>(null)
+    val confirmRemoveDownload: StateFlow<Track?> = _confirmRemoveDownload.asStateFlow()
 
     private val _toast = MutableStateFlow<String?>(null)
     val toast: StateFlow<String?> = _toast.asStateFlow()
@@ -449,6 +437,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         // выбранная песня - первой в очереди, остальные после неё
         val index = startIndex.coerceIn(0, tracks.size - 1)
         val ordered = tracks.drop(index) + tracks.take(index)
+        _similarActive.value = false
         styleAnchor = ordered[0]
         trackById.clear()
         for (t in ordered) trackById[t.id] = t
@@ -719,26 +708,17 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun isDownloaded(track: Track): Boolean =
-        _downloaded.value.containsKey(track.pageUrl ?: track.streamUrl ?: track.id)
+        if (track.isLocal) {
+            track.localUri != null && _downloaded.value.values.any { it == track.localUri }
+        } else {
+            _downloaded.value.containsKey(track.pageUrl ?: track.streamUrl ?: track.id)
+        }
 
     fun currentInAnyPlaylist(): Boolean {
         val current = currentTrack() ?: return false
         return _playlists.value.any { p ->
             p.tracks.any { LibraryStore.sameTrack(it, current) }
         }
-    }
-
-    fun clearUserData() {
-        store.clear()
-        _favorites.value = emptyList()
-        _playlists.value = emptyList()
-        _history.value = emptyList()
-        _disliked.value = emptySet()
-        _trendTracks.value = emptyMap()
-        _wave.value = emptyList()
-        _hiddenLocal.value = emptyList()
-        _downloaded.value = emptyMap()
-        _localTracks.value = emptyList()
     }
 
     /** Очистить только кэши, не трогая избранное/плейлисты/историю. */
@@ -784,22 +764,28 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             UpdateChecker.openRelease(appContext, info)
             return
         }
-        if (UpdateDownloadManager.isReadyFor(appContext, info)) {
-            installUpdate()
-            return
-        }
-        if (UpdateDownloadManager.isDownloading(appContext, info)) {
-            _toast.value = "Обновление уже скачивается"
-            return
-        }
-        _updateReady.value = false
-        _updateError.value = null
-        dismissUpdate()
-        _updateDownloading.value = true
-        _updateProgress.value = 0f
-        _toast.value = "Скачивание началось"
-        DownloadNotifications.started(appContext)
         viewModelScope.launch {
+            val ready = withContext(Dispatchers.IO) {
+                UpdateDownloadManager.isReadyFor(appContext, info)
+            }
+            if (ready) {
+                installUpdate()
+                return@launch
+            }
+            val downloading = withContext(Dispatchers.IO) {
+                UpdateDownloadManager.isDownloading(appContext, info)
+            }
+            if (downloading) {
+                _toast.value = "Обновление уже скачивается"
+                return@launch
+            }
+            _updateReady.value = false
+            _updateError.value = null
+            dismissUpdate()
+            _updateDownloading.value = true
+            _updateProgress.value = 0f
+            _toast.value = "Скачивание началось"
+            DownloadNotifications.started(appContext)
             val result = runCatching {
                 UpdateDownloadManager.downloadInApp(appContext, info) { progress ->
                     _updateProgress.value = progress
@@ -830,27 +816,41 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             _updateError.value = "Нет доступного обновления"
             return
         }
-        when (UpdateDownloadManager.installCurrent(appContext, info)) {
-            UpdateDownloadManager.InstallResult.OK -> {
-                pendingInstall = false
-                _toast.value = "Открываю установщик"
+        viewModelScope.launch {
+            val ready = withContext(Dispatchers.IO) {
+                UpdateDownloadManager.isReadyFor(appContext, info)
             }
-            UpdateDownloadManager.InstallResult.NEED_PERMISSION -> {
-                pendingInstall = true
-                _updateError.value =
-                    "Разрешите установку из этого приложения. После возврата попробую снова"
-            }
-            UpdateDownloadManager.InstallResult.STALE -> {
+            if (!ready) {
                 pendingInstall = false
                 _updateReady.value = false
                 _updateProgress.value = null
                 _updateDownloading.value = false
                 _updateError.value =
                     "Скачанная сборка устарела или уже установлена. Скачайте обновление заново"
+                return@launch
             }
-            UpdateDownloadManager.InstallResult.FAILED -> {
-                pendingInstall = false
-                _updateError.value = "Не удалось открыть установщик"
+            when (UpdateDownloadManager.installCurrent(appContext, info, verified = true)) {
+                UpdateDownloadManager.InstallResult.OK -> {
+                    pendingInstall = false
+                    _toast.value = "Открываю установщик"
+                }
+                UpdateDownloadManager.InstallResult.NEED_PERMISSION -> {
+                    pendingInstall = true
+                    _updateError.value =
+                        "Разрешите установку из этого приложения. После возврата попробую снова"
+                }
+                UpdateDownloadManager.InstallResult.STALE -> {
+                    pendingInstall = false
+                    _updateReady.value = false
+                    _updateProgress.value = null
+                    _updateDownloading.value = false
+                    _updateError.value =
+                        "Скачанная сборка устарела или уже установлена. Скачайте обновление заново"
+                }
+                UpdateDownloadManager.InstallResult.FAILED -> {
+                    pendingInstall = false
+                    _updateError.value = "Не удалось открыть установщик"
+                }
             }
         }
     }
@@ -859,12 +859,17 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun retryPendingInstall() {
         if (!pendingInstall) return
         val info = _updateInfo.value ?: return
-        if (!UpdateDownloadManager.isReadyFor(appContext, info)) {
-            pendingInstall = false
-            return
-        }
-        if (appContext.packageManager.canRequestPackageInstalls()) {
-            installUpdate()
+        viewModelScope.launch {
+            val ready = withContext(Dispatchers.IO) {
+                UpdateDownloadManager.isReadyFor(appContext, info)
+            }
+            if (!ready) {
+                pendingInstall = false
+                return@launch
+            }
+            if (appContext.packageManager.canRequestPackageInstalls()) {
+                installUpdate()
+            }
         }
     }
 
@@ -878,66 +883,23 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             _updateProgress.value = null
             return
         }
-        val state = UpdateDownloadManager.state(appContext, info)
-        _updateReady.value = state == UpdateDownloadManager.State.DONE
-        _updateDownloading.value = state == UpdateDownloadManager.State.RUNNING
-        _updateProgress.value = when (state) {
-            UpdateDownloadManager.State.RUNNING ->
-                UpdateDownloadManager.progress(appContext, info) ?: 0f
-            UpdateDownloadManager.State.DONE -> 1f
-            else -> null
-        }
-        if (state == UpdateDownloadManager.State.FAILED) {
-            DownloadNotifications.failed(appContext)
-            _updateError.value =
-                "Скачанный файл устарел или не подходит. Скачайте обновление заново"
-        }
-    }
-
-    private fun startUpdatePolling(info: UpdateInfo) {
         viewModelScope.launch {
-            var missing = 0
-            while (true) {
-                delay(1000)
-                val current = _updateInfo.value
-                if (current?.buildId != info.buildId || current.apkUrl != info.apkUrl) {
-                    _updateDownloading.value = false
-                    break
-                }
-                val state = UpdateDownloadManager.state(appContext, info)
-                _updateProgress.value = when (state) {
-                    UpdateDownloadManager.State.RUNNING ->
-                        UpdateDownloadManager.progress(appContext, info) ?: 0f
-                    UpdateDownloadManager.State.DONE -> 1f
-                    else -> null
-                }
-                if (state == UpdateDownloadManager.State.DONE) {
-                    _updateReady.value = true
-                    _updateDownloading.value = false
-                    DownloadNotifications.finished(appContext)
-                    _toast.value = "Обновление скачано — открываю установщик"
-                    pendingInstall = true
-                    installUpdate()
-                    break
-                }
-                if (state == UpdateDownloadManager.State.FAILED) {
-                    _updateDownloading.value = false
-                    DownloadNotifications.failed(appContext)
-                    _updateError.value =
-                        "Скачанный файл устарел или не подходит. Скачайте обновление заново"
-                    break
-                }
-                if (state == UpdateDownloadManager.State.NONE) {
-                    missing++
-                    if (missing >= 3) {
-                        _updateDownloading.value = false
-                        DownloadNotifications.failed(appContext)
-                        _updateError.value = "Скачивание не удалось"
-                        break
-                    }
-                } else {
-                    missing = 0
-                }
+            val state = withContext(Dispatchers.IO) {
+                UpdateDownloadManager.state(appContext, info)
+            }
+            if (_updateDownloading.value) return@launch
+            _updateReady.value = state == UpdateDownloadManager.State.DONE
+            _updateDownloading.value = state == UpdateDownloadManager.State.RUNNING
+            _updateProgress.value = when (state) {
+                UpdateDownloadManager.State.RUNNING ->
+                    UpdateDownloadManager.progress(appContext, info) ?: 0f
+                UpdateDownloadManager.State.DONE -> 1f
+                else -> null
+            }
+            if (state == UpdateDownloadManager.State.FAILED) {
+                DownloadNotifications.failed(appContext)
+                _updateError.value =
+                    "Скачанный файл устарел или не подходит. Скачайте обновление заново"
             }
         }
     }
@@ -1174,36 +1136,30 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun downloadCurrent() {
         val track = currentTrack() ?: return
+        if (isDownloaded(track)) {
+            _confirmRemoveDownload.value = track
+            return
+        }
         if (track.isLocal) {
-            runCatching { Toast.makeText(appContext, "Этот трек уже на телефоне", Toast.LENGTH_SHORT).show() }
+            _toast.value = "Этот трек уже на телефоне"
+            return
+        }
+        if (_downloadTrackId.value == track.id) {
+            cancelDownload()
             return
         }
         if (_downloadTrackId.value != null) {
-            _toast.value = "Уже скачивается"
+            _toast.value = "Сначала дождитесь другого скачивания"
             return
         }
-        if (isDownloaded(track)) {
-            _toast.value = "Уже скачано"
-            return
-        }
-        viewModelScope.launch {
+        val generation = ++downloadGeneration
+        downloadJob = viewModelScope.launch {
             _downloadTrackId.value = track.id
             _downloadProgress.value = 0f
-            _downloadStatus.value = "Скачивание: ${track.title}"
-            val result = runCatching {
-                TrackDownloader.download(appContext, track) { p -> _downloadProgress.value = p }
-            }
-            _downloadProgress.value = null
-            _downloadTrackId.value = null
-            val msg = result.fold(
-                onSuccess = { "Скачано в Музыка/Волна: ${track.title}" },
-                onFailure = { "Не удалось скачать: ${it.message ?: it.javaClass.simpleName}" },
-            )
-            _downloadStatus.value = msg
-            runCatching {
-                Toast.makeText(appContext, msg, Toast.LENGTH_LONG).show()
-            }
-            result.onSuccess { uri ->
+            try {
+                val uri = TrackDownloader.download(appContext, track) { p ->
+                    _downloadProgress.value = p
+                }
                 val artwork = runCatching {
                     TrackDownloader.downloadArtwork(appContext, track.artworkUri, uri)
                 }.getOrNull()
@@ -1217,18 +1173,106 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 _downloaded.value = store.markDownloaded(track, uri)
                 loadLocal()
-            }
-            if (result.isSuccess) {
-                delay(8000)
-                if (_downloadStatus.value == msg) _downloadStatus.value = null
+                _toast.value = "Скачано: ${track.title}"
+            } catch (_: CancellationException) {
+            } catch (e: Exception) {
+                _toast.value = "Не удалось скачать: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                if (generation == downloadGeneration) {
+                    _downloadProgress.value = null
+                    _downloadTrackId.value = null
+                    downloadJob = null
+                }
             }
         }
     }
 
-    /** Играет трек по прямой ссылке на страницу (YouTube, VK, SoundCloud и т.п.). */
-    fun playUrl(url: String) {
-        val link = url.trim()
-        if (link.isEmpty()) return
+    fun confirmRemoveDownload() {
+        val track = _confirmRemoveDownload.value ?: return
+        _confirmRemoveDownload.value = null
+        removeDownloaded(track)
+    }
+
+    fun dismissRemoveDownload() {
+        _confirmRemoveDownload.value = null
+    }
+
+    fun cancelDownload() {
+        if (downloadJob == null && _downloadTrackId.value == null) return
+        downloadGeneration++
+        downloadJob?.cancel()
+        downloadJob = null
+        _downloadProgress.value = null
+        _downloadTrackId.value = null
+        _toast.value = "Скачивание отменено"
+    }
+
+    fun removeDownloaded(track: Track) {
+        val entry = if (track.isLocal) {
+            _downloaded.value.entries.firstOrNull { it.value == track.localUri }
+        } else {
+            val key = track.pageUrl ?: track.streamUrl ?: track.id
+            _downloaded.value.entries.firstOrNull { it.key == key }
+        }
+        val uri = entry?.value ?: run {
+            _toast.value = "Скачанной копии нет"
+            return
+        }
+        val deleted = runCatching {
+            appContext.contentResolver.delete(android.net.Uri.parse(uri), null, null)
+        }.getOrDefault(0)
+        if (deleted <= 0) {
+            _toast.value = "Не удалось удалить файл"
+            return
+        }
+        deleteDownloadedCover(uri)
+        store.removeLocalEdit(uri)
+        _downloaded.value = store.removeDownloadedByUri(uri)
+        _hiddenLocal.value = store.removeHiddenByUri(uri)
+        _localTracks.value = _localTracks.value.filterNot { it.localUri == uri }
+        loadLocal()
+        _toast.value = "Скачанная копия удалена"
+    }
+
+    private fun deleteDownloadedCover(uri: String) {
+        val cover = store.localEdits()[uri]?.artworkUri ?: return
+        runCatching {
+            val path = android.net.Uri.parse(cover).path ?: return@runCatching
+            val file = java.io.File(path)
+            val coversDir = java.io.File(appContext.filesDir, "covers")
+            if (file.canonicalPath.startsWith(coversDir.canonicalPath + java.io.File.separator)) {
+                file.delete()
+            }
+        }
+    }
+
+    /** Вызывается после системного подтверждения удаления файла. */
+    fun onLocalDeleted(track: Track) {
+        val uri = track.localUri ?: return
+        store.removeLocalEdit(uri)
+        store.removeHiddenByUri(uri)
+        _downloaded.value = store.removeDownloadedByUri(uri)
+        store.removeTrackFromLibrary(track)
+        _favorites.value = store.favorites()
+        _playlists.value = store.playlists()
+        _history.value = store.history()
+        _hiddenLocal.value = store.hiddenLocal()
+        _localTracks.value = _localTracks.value.filterNot { it.localUri == uri }
+        loadLocal()
+        _toast.value = "Файл удалён с устройства"
+    }
+
+    /**
+     * Играет ссылку в основном плеере. Понимает YouTube-ссылки в любом виде
+     * (youtu.be, music.youtube.com, shorts) и обычные http(s)-ссылки.
+     */
+    fun playLink(input: String, onResult: (Boolean) -> Unit = {}) {
+        val link = OnlineRepository.linkFromInput(input)
+        if (link == null) {
+            _searchError.value = "Вставьте ссылку на YouTube или другой источник"
+            onResult(false)
+            return
+        }
         viewModelScope.launch {
             _searching.value = true
             _searchError.value = null
@@ -1245,8 +1289,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                         source = TrackSource.OTHER,
                     ),
                 )
+                onResult(true)
             } catch (e: Exception) {
-                _searchError.value = e.message ?: "Не удалось воспроизвести ссылку"
+                _searchError.value = "Не удалось открыть ссылку: ${e.message ?: "ошибка"}"
+                onResult(false)
             } finally {
                 _searching.value = false
             }
@@ -1435,9 +1481,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    /** Кнопка «Обновить» в очереди - перестроить очередь под текущий трек. */
-    fun refreshQueue() = rebuildSimilarQueue()
-
     /** Подписи недавно прослушанного (последние N из истории) - чтобы не повторять сразу. */
     private fun recentlyHeard(limit: Int = 10): Set<String> =
         _history.value.take(limit)
@@ -1450,13 +1493,21 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
      * без повторов и без уже прослушанных. Текущий трек продолжает играть.
      */
     private fun rebuildSimilarQueue(anchor: Track? = null) {
-        val c = _controller.value ?: return
-        val track = anchor ?: currentTrack() ?: return
+        val c = _controller.value ?: run {
+            _similarLoading.value = false
+            return
+        }
+        val track = anchor ?: currentTrack() ?: run {
+            _similarLoading.value = false
+            return
+        }
         styleAnchor = track
 
         val generation = ++similarGeneration
         similarJob?.cancel()
         loadingSimilar = true
+        _similarActive.value = false
+        _similarLoading.value = true
         similarJob = viewModelScope.launch {
             try {
                 val related = OnlineRepository.related(track)
@@ -1484,10 +1535,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 for (t in fresh) trackById[t.id] = t
                 cc.addMediaItems(fresh.map { TrackMediaItem.toMediaItem(it) })
+                _similarActive.value = true
             } catch (_: Exception) {
             } finally {
                 if (generation == similarGeneration) {
                     loadingSimilar = false
+                    _similarLoading.value = false
                     similarJob = null
                 }
             }
