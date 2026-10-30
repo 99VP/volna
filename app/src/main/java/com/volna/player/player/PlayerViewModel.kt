@@ -577,7 +577,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun previous() {
-        _controller.value?.takeIf { it.hasPreviousMediaItem() }?.seekToPreviousMediaItem()
+        // До 15 секунд — предыдущий трек, позже — повтор текущего с начала.
+        _controller.value?.seekToPrevious()
     }
 
     fun seekTo(ms: Long) {
@@ -605,7 +606,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val q = query.trim()
         if (q.isEmpty()) return
 
-        val norm = q.lowercase().replace("ё", "е").replace(Regex("\\s+"), "")
         viewModelScope.launch {
             _searching.value = true
             _searchError.value = null
@@ -628,7 +628,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     (
                         ytResult.getOrDefault(emptyList()) +
                             scResult.getOrDefault(emptyList())
-                        ).let { OnlineRepository.dedupe(it) }
+                        ).let {
+                        OnlineRepository.rankForQuery(OnlineRepository.uniqueResults(it), q)
+                    }
                 } else {
                     val service = if (serviceId == 1) ServiceList.SoundCloud else ServiceList.YouTube
                     OnlineRepository.search(service, q)

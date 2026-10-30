@@ -77,7 +77,7 @@ object OnlineRepository {
         query: String,
         limit: Int = 40,
     ): List<Track> = withContext(Dispatchers.IO) {
-        val normalized = query.trim().lowercase()
+        val normalized = MusicFilter.normalizeSearch(query)
         if (normalized.isBlank()) return@withContext emptyList()
         val cacheKey = "${service.serviceId}:$normalized:$limit"
         searchCache[cacheKey]?.let { cached ->
@@ -87,32 +87,38 @@ object OnlineRepository {
             searchCache.remove(cacheKey)
         }
         val first = searchRaw(service, query, limit)
-        val filtered = first.filter { looksLikeSong(it, maxSec = 20 * 60L) }
-        val chosen = if (filtered.size >= 5) {
+        val filtered = first.filter { looksLikeSearchResult(it) }
+        // Для китайских/японских запросов музыкальный каталог часто беднее
+        // обычного YouTube, поэтому второй источник нужен всегда.
+        val wantBroad = service.serviceId == ServiceList.YouTube.serviceId &&
+            (filtered.size < 5 || MusicFilter.hasCjk(query))
+        val broad = if (wantBroad) {
+            runCatching {
+                searchRaw(service, query, limit, musicOnly = false)
+            }.getOrDefault(emptyList())
+                .filter { looksLikeSearchResult(it) }
+        } else {
+            emptyList()
+        }
+        val chosen = if (filtered.size >= 5 && broad.isEmpty()) {
             filtered
         } else {
-            val extra = searchRaw(service, "$query трек", limit)
-            // Если музыкальный каталог не дал результат, ищем и в обычном
-            // YouTube: там находятся старые, живые и неофициальные записи.
-            val broad = if (service.serviceId == ServiceList.YouTube.serviceId) {
-                runCatching {
-                    searchRaw(service, query, limit, musicOnly = false)
-                }.getOrDefault(emptyList())
-                    // Обычный YouTube даёт влоги/обзоры/летсплеи: режем их тем
-                    // же музыкальным фильтром, что и основной поиск.
-                    .filter { !isVideoLike(it.title) && !isVideoLike(it.artist) }
+            // "трек" помогает только кириллическим запросам; для латиницы и
+            // китайского он, наоборот, уводит выдачу в сторону.
+            val extra = if (MusicFilter.isCyrillic(query)) {
+                searchRaw(service, "$query трек", limit)
             } else {
                 emptyList()
             }
-            val merged = dedupe(first + extra + broad)
-                .filter { looksLikeSong(it, maxSec = 20 * 60L) }
-            if (merged.isNotEmpty()) merged else dedupe(first).filter { looksLikeSong(it) }
+            (first + extra + broad)
+                .filter { looksLikeSearchResult(it) }
+                .ifEmpty { filtered }
         }
-        val result = spread(
-            capPerArtist(
-                dedupe(chosen.sortedByDescending { songPriority(it, normalized) }),
-                2,
-            ),
+        // В поиске важен порядок релевантности, а не разнообразие исполнителей.
+        // Сортируем до склейки точных повторов, чтобы сверху было самое точное,
+        // а ниже оставались другие варианты (клип, аудио, live, кавер).
+        val result = uniqueResults(
+            chosen.sortedByDescending { songPriority(it, normalized) },
         ).take(limit)
         if (result.isNotEmpty()) {
             searchCache[cacheKey] = SearchCacheEntry(result, System.currentTimeMillis())
@@ -147,7 +153,7 @@ object OnlineRepository {
                 .filterIsInstance<StreamInfoItem>()
                 .filter { it.streamType == StreamType.VIDEO_STREAM || it.streamType == StreamType.AUDIO_STREAM }
                 .take(limit)
-                .map { it.toTrack(service) }
+                .map { it.toTrack(service, parseTitle = false) }
                 .toList()
             if (result.isNotEmpty()) {
                 searchCache[cacheKey] = SearchCacheEntry(result, System.currentTimeMillis())
@@ -364,9 +370,9 @@ object OnlineRepository {
     private fun songScore(track: Track, artist: String, title: String): Double {
         var score = 0.0
         val t = track.title.lowercase()
-        val a = artist.lowercase()
-        for (word in a.split(Regex("[\\s,&]+"))) {
-            if (word.length >= 3 && t.contains(word)) score += 0.6
+        val haystack = (track.title + " " + track.artist).lowercase()
+        for (word in MusicFilter.queryTokens(artist)) {
+            if (haystack.contains(word)) score += 0.6
         }
         val titleKey = MusicFilter.titleKey(title)
         if (titleKey.isNotEmpty() && MusicFilter.titleKey(track.title).contains(titleKey)) score += 1.2
@@ -962,19 +968,39 @@ object OnlineRepository {
 
     // ---- Утилиты ---------------------------------------------------------
 
-    private fun StreamInfoItem.toTrack(service: StreamingService): Track = Track(
-        id = url ?: name.orEmpty(),
-        title = name.orEmpty(),
-        artist = uploaderName.orEmpty(),
-        durationMs = duration.coerceAtLeast(0L) * 1000L,
-        pageUrl = url,
-        artworkUri = thumbnails?.lastOrNull()?.url,
-        source = if (service.serviceId == ServiceList.SoundCloud.serviceId) {
-            TrackSource.SOUNDCLOUD
+    private fun StreamInfoItem.toTrack(
+        service: StreamingService,
+        parseTitle: Boolean = true,
+    ): Track {
+        val rawTitle = name.orEmpty()
+        val rawArtist = uploaderName.orEmpty()
+        val split = if (parseTitle) {
+            MusicFilter.splitArtistTitle(rawTitle, rawArtist)
         } else {
-            TrackSource.YOUTUBE
-        },
-    )
+            null
+        }
+        return Track(
+            id = url ?: rawTitle,
+            title = split?.title?.ifBlank { rawTitle } ?: rawTitle,
+            artist = split?.artist ?: rawArtist,
+            durationMs = duration.coerceAtLeast(0L) * 1000L,
+            pageUrl = url,
+            artworkUri = thumbnails?.lastOrNull()?.url,
+            source = if (service.serviceId == ServiceList.SoundCloud.serviceId) {
+                TrackSource.SOUNDCLOUD
+            } else {
+                TrackSource.YOUTUBE
+            },
+        )
+    }
+
+    /** Только точные повторы (тот же ролик); версии одной песни остаются. */
+    fun uniqueResults(tracks: List<Track>): List<Track> =
+        tracks.distinctBy { it.pageUrl ?: it.id }
+
+    /** Точное совпадение сверху, похожие варианты — ниже. */
+    fun rankForQuery(tracks: List<Track>, query: String): List<Track> =
+        tracks.sortedByDescending { songPriority(it, query) }
 
     fun dedupe(tracks: List<Track>): List<Track> {
         val out = ArrayList<Track>(tracks.size)

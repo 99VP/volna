@@ -37,4 +37,45 @@ class MusicFilterTest {
         assertEquals("artist|song", MusicFilter.dedupeKey("Song (Official Video)", "ArtistVEVO"))
         assertEquals("artist|song live", MusicFilter.dedupeKey("Song (Live)", "Artist"))
     }
+
+    @Test
+    fun splitsArtistAndSongFromTitle() {
+        val chinese = MusicFilter.splitArtistTitle("周杰伦 - 晴天 (Official Video)", "周杰伦 - Topic")
+        assertEquals("周杰伦", chinese.artist)
+        assertEquals("晴天", chinese.title)
+
+        val reversed = MusicFilter.splitArtistTitle("晴天 - 周杰伦", "周杰伦")
+        assertEquals("周杰伦", reversed.artist)
+        assertEquals("晴天", reversed.title)
+
+        val label = MusicFilter.splitArtistTitle("Jay Chou - 晴天 [官方MV]", "Some Label")
+        assertEquals("Jay Chou", label.artist)
+        assertEquals("晴天", label.title)
+
+        val fullWidth = MusicFilter.splitArtistTitle("周杰伦－晴天", "")
+        assertEquals("周杰伦", fullWidth.artist)
+        assertEquals("晴天", fullWidth.title)
+
+        val noSeparator = MusicFilter.splitArtistTitle("晴天", "周杰伦 - Topic")
+        assertEquals("周杰伦", noSeparator.artist)
+        assertEquals("晴天", noSeparator.title)
+
+        val variant = MusicFilter.splitArtistTitle("Song - Live", "Artist")
+        assertEquals("Artist", variant.artist)
+        assertEquals("Song - Live", variant.title)
+    }
+
+    @Test
+    fun searchFilterKeepsOfficialUploads() {
+        assertTrue(MusicFilter.isSongForSearch("Song (Official Video)", 210))
+        assertTrue(MusicFilter.isSongForSearch("周杰伦 - 晴天 (官方MV)", 269))
+        assertFalse(MusicFilter.isSongForSearch("Podcast #12", 3600))
+        assertFalse(MusicFilter.isSongForSearch("Lo-Fi Mix 2026", 259))
+    }
+
+    @Test
+    fun chineseTokensStayInQuery() {
+        assertEquals(listOf("周杰伦", "晴天"), MusicFilter.queryTokens("周杰伦 晴天"))
+        assertEquals(listOf("王菲"), MusicFilter.queryTokens("王菲"))
+    }
 }

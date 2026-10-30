@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -231,45 +232,71 @@ private fun DownloadingGlyph(color: Color, modifier: Modifier = Modifier) {
         label = "download-progress",
     )
     Canvas(modifier) {
-        val w = size.width
-        val h = size.height
-        val barY = h * 0.5f
-        val barWidth = 2.4.dp.toPx()
-        val shaft = 5.4.dp.toPx()
-        val headW = 3.8.dp.toPx()
-        val headH = 3.5.dp.toPx()
+        val unit = size.width / 24f
+        val barTop = 18f * unit
+        val barBottom = 20f * unit
+        val barLeft = 5f * unit
+        val barRight = 19f * unit
 
-        val travelEnd = barY + shaft
-        val startY = -(shaft + headH)
-        val visible = (progress / 0.85f).coerceIn(0f, 1f)
-        val y = startY + (travelEnd - startY) * visible
+        // Короткая пауза в статичном положении, затем стрелка целиком
+        // уезжает вниз и скрывается за полосой.
+        val slide = ((progress - 0.12f) / 0.60f).coerceIn(0f, 1f)
+        val ease = slide * slide * (3f - 2f * slide)
+        val dy = ease * 16f * unit
 
-        clipRect(0f, 0f, w, barY - barWidth / 2f) {
-            drawLine(
-                color = color,
-                start = Offset(w / 2f, y - shaft),
-                end = Offset(w / 2f, y + shaft * 0.45f),
-                strokeWidth = 1.9.dp.toPx(),
-                cap = StrokeCap.Round,
-            )
+        // Геометрия как у ic_download: стрелка не меняет размер и форму.
+        clipRect(0f, 0f, size.width, barTop) {
             drawPath(
                 Path().apply {
-                    moveTo(w / 2f, y + shaft * 0.45f + headH)
-                    lineTo(w / 2f - headW, y + shaft * 0.45f)
-                    lineTo(w / 2f + headW, y + shaft * 0.45f)
+                    moveTo(19f * unit, 9f * unit + dy)
+                    lineTo(15f * unit, 9f * unit + dy)
+                    lineTo(15f * unit, 3f * unit + dy)
+                    lineTo(9f * unit, 3f * unit + dy)
+                    lineTo(9f * unit, 9f * unit + dy)
+                    lineTo(5f * unit, 9f * unit + dy)
+                    lineTo(12f * unit, 16f * unit + dy)
                     close()
                 },
                 color,
             )
         }
 
-        // Линия постоянная: не меняет длину, толщину и положение.
-        drawLine(
+        // Полоса постоянная: не двигается и не меняет толщину.
+        drawRect(
             color = color.copy(alpha = 0.75f),
-            start = Offset(w * 0.22f, barY),
-            end = Offset(w * 0.78f, barY),
-            strokeWidth = barWidth,
-            cap = StrokeCap.Round,
+            topLeft = Offset(barLeft, barTop),
+            size = Size(barRight - barLeft, barBottom - barTop),
+        )
+    }
+}
+
+@Composable
+fun AnimatedSkipButton(
+    forward: Boolean,
+    onClick: () -> Unit,
+) {
+    val offset = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    IconButton(
+        onClick = {
+            onClick()
+            scope.launch {
+                offset.snapTo(0f)
+                offset.animateTo(
+                    if (forward) 4f else -4f,
+                    tween(90, easing = FastOutSlowInEasing),
+                )
+                offset.animateTo(
+                    0f,
+                    spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 500f),
+                )
+            }
+        },
+    ) {
+        Icon(
+            painterResource(if (forward) R.drawable.ic_next else R.drawable.ic_prev),
+            contentDescription = if (forward) "Следующий" else "Предыдущий",
+            modifier = Modifier.size(34.dp).offset(x = offset.value.dp),
         )
     }
 }
@@ -292,22 +319,21 @@ fun AnimatedShuffleButton(
             val top = 6.dp.toPx()
             val bottom = size.height - 6.dp.toPx()
             val mid = size.height / 2f
-            val offset = (1f - cross) * 4.2.dp.toPx()
-            val startMid = mid + offset
-            val endMid = mid - offset
+            val row = 4.2.dp.toPx()
+            val topRow = mid - row
+            val bottomRow = mid + row
 
-            fun mix(a: Float, b: Float): Float = a + (b - a) * cross
-
-            // Первая стрелка: /, вторая: \\. В конце они одинаковой длины,
-            // а их начала и концы лежат на двух общих горизонтальных уровнях.
+            // Начала стрелок закреплены на своих местах. Двигаются только
+            // наконечники: верхний опускается, нижний поднимается — так
+            // параллельные линии пересекаются.
             drawDirectedArrow(
-                start = Offset(left, mix(startMid, bottom)),
-                end = Offset(right, mix(startMid, top)),
+                start = Offset(left, topRow),
+                end = Offset(right, topRow + (bottom - topRow) * cross),
                 color = color,
             )
             drawDirectedArrow(
-                start = Offset(left, mix(endMid, top)),
-                end = Offset(right, mix(endMid, bottom)),
+                start = Offset(left, bottomRow),
+                end = Offset(right, bottomRow + (top - bottomRow) * cross),
                 color = color,
             )
         }

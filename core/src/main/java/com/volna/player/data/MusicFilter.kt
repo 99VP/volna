@@ -92,6 +92,153 @@ object MusicFilter {
     fun isBlockedChannel(text: String): Boolean =
         text.isNotBlank() && BLOCKED_CHANNELS.containsMatchIn(text)
 
+    // ---- Исполнитель и название из подписи -------------------------------
+
+    data class ArtistTitle(val artist: String, val title: String)
+
+    private val ANY_BRACKET = Regex("[\\[(（【]([^\\])）】]*)[\\])）】]")
+
+    private val SERVICE_TAG = Regex(
+        "(?iu)^\\s*(?:" +
+            "official\\s*(?:music\\s*)?video|official\\s*audio|official|" +
+            "lyrics?|lyric\\s*video|audio|visuali[sz]er|hd|4k|mv|m/v|music\\s*video|" +
+            "remaster(?:ed)?(?:\\s*\\d{4})?|explicit|clean|" +
+            "官方\\s*(?:mv|music\\s*video|视频|音源|版)?|官方版|高清|完整版|" +
+            "动态歌词|歌词版|中文字幕|中字|高音质|无损|纯享|现场版|1080p|720p|" +
+            "audio\\s*only" +
+            ")\\s*(?:(?:hd|4k|1080p|720p|60fps)\\s*)?$",
+    )
+
+    private val SERVICE_TAIL = Regex(
+        "(?iu)\\s+(?:official\\s*(?:music\\s*)?video|official\\s*audio|" +
+            "lyric\\s*video|music\\s*video|visuali[sz]er|mv|m/v)\\s*$",
+    )
+
+    /** Убирает служебные пометки: "(Official Video)", "[MV]", "(官方MV)", "(HD)". */
+    fun cleanSongTitle(raw: String): String {
+        var s = raw.trim()
+        if (s.isBlank()) return s
+        s = ANY_BRACKET.replace(s) { m ->
+            if (SERVICE_TAG.matches(m.groupValues[1].trim())) " " else m.value
+        }
+        s = SERVICE_TAIL.replace(s, " ")
+        s = s.replace(Regex("\\s+"), " ").trim()
+        s = s.trim(' ', '-', '–', '—', '|', '/', ':', '·', '•')
+        return s.ifBlank { raw.trim() }
+    }
+
+    private val VERSION_ONLY = Regex(
+        "(?iu)^\\s*(?:" +
+            "official\\s*(?:music\\s*)?video|official\\s*audio|official|" +
+            "lyrics?|lyric\\s*video|audio|visuali[sz]er|hd|4k|mv|m/v|music\\s*video|" +
+            "live|remix|cover|acoustic|instrumental|karaoke|version|edit|" +
+            "slowed|sped\\s*up|nightcore|demo|remaster(?:ed)?|bonus|" +
+            "现场|翻唱|伴奏|纯音乐|完整版|高清|歌词|动态歌词|官方|音频|音源|" +
+            "字幕|中字|无损|高音质|女声|男声|8d|dj" +
+            ")\\s*$",
+    )
+
+    private val SEPARATORS = listOf(" - ", " – ", " — ", "－", "—", "–", "｜", " | ")
+
+    /**
+     * Разбирает "Исполнитель - Название" и отдаёт канал, если разделителя нет.
+     * Понимает китайские тире, полноширинные скобки и пометки вроде "(官方MV)".
+     */
+    fun splitArtistTitle(rawTitle: String, channel: String = ""): ArtistTitle {
+        val clean = cleanSongTitle(rawTitle)
+        val channelName = cleanArtistName(channel)
+        for (sep in SEPARATORS) {
+            val idx = clean.indexOf(sep)
+            if (idx <= 0 || idx + sep.length >= clean.length) continue
+            val left = clean.substring(0, idx).trim()
+            val right = clean.substring(idx + sep.length).trim()
+            if (left.isBlank() || right.isBlank()) continue
+            if (VERSION_ONLY.matches(left) || VERSION_ONLY.matches(right)) continue
+            val ck = artistKey(channelName)
+            val lk = artistKey(left)
+            val rk = artistKey(right)
+            val artist: String
+            val song: String
+            when {
+                ck.isNotBlank() && namesMatch(ck, lk) -> {
+                    artist = left
+                    song = right
+                }
+                ck.isNotBlank() && namesMatch(ck, rk) -> {
+                    artist = right
+                    song = left
+                }
+                else -> {
+                    artist = left
+                    song = right
+                }
+            }
+            if (artist.length in 1..60 && song.length in 1..160) {
+                return ArtistTitle(artist, cleanSongTitle(song).ifBlank { song })
+            }
+        }
+        return ArtistTitle(channelName, clean)
+    }
+
+    /** "Artist - Topic", "ArtistVEVO", "周杰伦官方频道" -> чистое имя. */
+    fun cleanArtistName(raw: String): String {
+        var s = raw.trim()
+        s = s.replace(Regex("(?iu)\\s*[-–—]?\\s*topic\\s*$"), "")
+        s = s.replace(Regex("(?iu)\\s*[-–—]?\\s*vevo\\s*$"), "")
+        s = s.replace(Regex("(?iu)\\s+(?:official|official\\s+channel)\\s*$"), "")
+        s = s.replace(Regex("\\s*(?:官方频道|官方頻道|官方)\\s*$"), "")
+        return s.trim().ifBlank { raw.trim() }
+    }
+
+    private fun namesMatch(a: String, b: String): Boolean {
+        if (a.isBlank() || b.isBlank()) return false
+        if (a == b) return true
+        val shortest = minOf(a.length, b.length)
+        val cjk = (a + b).any { it.code >= 0x2E80 }
+        val minLength = if (cjk) 2 else 4
+        return shortest >= minLength && (a.contains(b) || b.contains(a))
+    }
+
+    /** Мягкий фильтр для поиска: официальные клипы и лирика — та же песня. */
+    fun isSongForSearch(
+        title: String,
+        durationSec: Long,
+        maxSec: Long = 20 * 60,
+        minSec: Long = 20,
+    ): Boolean {
+        if (title.isBlank()) return false
+        if (durationSec in 1 until minSec) return false
+        if (durationSec > maxSec) return false
+        val core = cleanSongTitle(title)
+        if (core.isBlank()) return false
+        if (KIDS.containsMatchIn(core)) return false
+        val outside = core.replace(BRACKETS, " ")
+        if (BAD.containsMatchIn(outside) || BAD2.containsMatchIn(outside)) return false
+        if (MIX_WORD.containsMatchIn(outside)) return false
+        return true
+    }
+
+    /** Нормализация для сравнения запроса с результатами. */
+    fun normalizeSearch(text: String): String =
+        text.lowercase()
+            .replace('ё', 'е')
+            .replace('\u3000', ' ')
+            .replace(Regex("[\\u200B-\\u200D\\uFEFF]"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    /** Слова запроса: латиница/кириллица от 3 букв, иероглифы — от 2. */
+    fun queryTokens(text: String): List<String> =
+        normalizeSearch(text)
+            .split(Regex("[\\s\\-–—|｜/]+"))
+            .map { it.trim() }
+            .filter { token ->
+                token.isNotBlank() && !isStopWord(token) &&
+                    (token.length >= 3 ||
+                        (token.length >= 2 && token.any { it.code >= 0x2E80 }))
+            }
+            .distinct()
+
     /**
      * Настроение/жанр по словам названия/тегов/категории.
      * Это факторы стиля, а не привязка к конкретным песням.
@@ -186,6 +333,12 @@ object MusicFilter {
 
     fun isCyrillic(text: String): Boolean =
         Regex("[а-яё]").findAll(text.lowercase()).count() >= 3
+
+    /** Иероглифы, кана, хангыль — для китайских/японских/корейских запросов. */
+    fun hasCjk(text: String): Boolean = text.any {
+        it.code in 0x3040..0x30FF || it.code in 0x3400..0x9FFF ||
+            it.code in 0xAC00..0xD7AF || it.code in 0xF900..0xFAFF
+    }
 
     /** Основная письменность: помогает не смешивать японское с индийским. */
     fun scriptOf(text: String): String {

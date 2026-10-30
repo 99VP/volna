@@ -9,22 +9,90 @@ internal const val MAX_SONG_SEC = 600L
 internal fun songPriority(t: Track, query: String? = null): Int {
     var p = 0
     if (!query.isNullOrBlank()) {
-        val q = query.lowercase().replace('ё', 'е').trim()
-        val title = t.title.lowercase().replace('ё', 'е')
-        val artist = t.artist.lowercase().replace('ё', 'е')
-        when {
-            title == q -> p += 8
-            title.startsWith(q) -> p += 4
-            title.contains(q) -> p += 2
+        val q = MusicFilter.normalizeSearch(query)
+        val parts = MusicFilter.splitArtistTitle(query)
+        val title = MusicFilter.normalizeSearch(t.title)
+        val artist = MusicFilter.normalizeSearch(t.artist)
+        val qTitle = MusicFilter.normalizeSearch(parts.title)
+        val qArtist = MusicFilter.normalizeSearch(parts.artist)
+
+        if (qArtist.isNotBlank() && qTitle.isNotBlank() && qArtist != qTitle) {
+            // Запрос вида "исполнитель - песня": обе половины важны.
+            p += when {
+                artist == qArtist -> 10
+                namesOverlap(artist, qArtist) -> 6
+                else -> MusicFilter.queryTokens(qArtist).count { artist.contains(it) } * 3
+            }
+            p += when {
+                title == qTitle -> 12
+                title.startsWith(qTitle) -> 7
+                title.contains(qTitle) -> 5
+                else -> MusicFilter.queryTokens(qTitle).count { title.contains(it) } * 2
+            }
+        } else {
+            // Запрос без разделителя: это может быть и автор, и название.
+            p += when {
+                title == qTitle -> 12
+                title.startsWith(qTitle) -> 7
+                title.contains(qTitle) -> 5
+                else -> 0
+            }
+            p += when {
+                artist == qTitle -> 10
+                namesOverlap(artist, qTitle) -> 6
+                else -> 0
+            }
+            for (token in MusicFilter.queryTokens(q)) {
+                if (artist.contains(token)) p += 4
+                if (title.contains(token)) p += 3
+            }
+            // Китайский/японский часто пишут без пробелов: "周杰伦晴天".
+            if (!q.contains(" ") && MusicFilter.hasCjk(q) &&
+                q.contains(artist) && q.contains(title)
+            ) {
+                p += 8
+            }
         }
-        val tokens = q.split(Regex("\\s+")).filter { it.length >= 3 }
-        p += tokens.count { title.contains(it) } * 2
-        p += tokens.count { artist.contains(it) } * 2
+
+        val compactQ = q.replace(" ", "")
+        if (compactQ.isNotEmpty() &&
+            (artist + " " + title).replace(" ", "").contains(compactQ)
+        ) {
+            p += 3
+        }
     }
+
     if (t.artist.lowercase().contains("topic")) p += 1
-    if (t.title.contains(" - ")) p += 1
+
+    // Если вариант не просили, оригинал важнее кавера/ремикса/минуса.
+    val wantsVariant = VARIANT_QUERY.containsMatchIn(MusicFilter.normalizeSearch(query.orEmpty()))
+    if (!wantsVariant) {
+        if (COVER_WORD.containsMatchIn(t.title) || COVER_WORD.containsMatchIn(t.artist)) p -= 3
+        if (REMIX_WORD.containsMatchIn(t.title)) p -= 2
+        if (LIVE_WORD.containsMatchIn(t.title)) p -= 2
+        if (INSTRUMENTAL_WORD.containsMatchIn(t.title) ||
+            INSTRUMENTAL_WORD.containsMatchIn(t.artist)
+        ) {
+            p -= 4
+        }
+    }
+
+    val sec = t.durationMs / 1000
+    if (sec in 60..600) p += 1
     return p
 }
+
+private val VARIANT_QUERY = Regex(
+    "(?iu)\\b(?:cover|remix|live|instrumental|karaoke|acoustic|slowed|sped\\s*up|nightcore)\\b|" +
+        "кавер|ремикс|концерт|живьем|翻唱|伴奏|现场|纯音乐",
+)
+private val COVER_WORD = Regex("(?iu)\\bcover\\b|кавер|翻唱")
+private val REMIX_WORD = Regex("(?iu)\\bremix\\b|ремикс|混音")
+private val LIVE_WORD = Regex("(?iu)\\blive\\b|现场")
+private val INSTRUMENTAL_WORD = Regex("(?iu)\\binstrumental\\b|минус|минусовк|karaoke|караоке|伴奏|纯音乐")
+
+private fun namesOverlap(a: String, b: String): Boolean =
+    minOf(a.length, b.length) >= 3 && (a.contains(b) || b.contains(a))
 
 private val VIDEO_WORDS = listOf(
     "vlog", "влог", "unboxing", "распаковка", "челлендж", "challenge", "prank",
@@ -65,6 +133,15 @@ internal fun looksLikeSong(
     if (requireSongSignal && t.source == TrackSource.YOUTUBE && !isSongSignal(t)) {
         return false
     }
+    return true
+}
+
+/** Для поиска: клипы и лирика не отбрасываются, если это та же песня. */
+internal fun looksLikeSearchResult(t: Track, maxSec: Long = 20 * 60L): Boolean {
+    if (!MusicFilter.isSongForSearch(t.title, t.durationMs / 1000, maxSec)) return false
+    if (MusicFilter.isJunkText(t.artist)) return false
+    if (MusicFilter.isKidText(t.artist)) return false
+    if (MusicFilter.isBlockedChannel(t.artist)) return false
     return true
 }
 

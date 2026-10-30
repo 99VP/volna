@@ -506,9 +506,7 @@ private fun PlayerControls(
                 onClick = { vm.toggleShuffle() },
             )
         }
-        IconButton(onClick = { vm.previous() }) {
-            Icon(painterResource(R.drawable.ic_prev), "Предыдущий", modifier = Modifier.size(34.dp))
-        }
+        AnimatedSkipButton(forward = false, onClick = { vm.previous() })
         FilledIconButton(
             onClick = { vm.togglePlayPause() },
             modifier = Modifier.size(if (compact) 46.dp else 56.dp),
@@ -519,9 +517,7 @@ private fun PlayerControls(
                 modifier = Modifier.size(if (compact) 26.dp else 30.dp),
             )
         }
-        IconButton(onClick = { vm.next() }) {
-            Icon(painterResource(R.drawable.ic_next), "Следующий", modifier = Modifier.size(34.dp))
-        }
+        AnimatedSkipButton(forward = true, onClick = { vm.next() })
         if (!compact) {
             IconButton(onClick = { vm.cycleRepeat() }) {
                 Icon(

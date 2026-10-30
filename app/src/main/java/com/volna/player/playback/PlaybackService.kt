@@ -135,6 +135,7 @@ class PlaybackService : MediaSessionService() {
                 true,
             )
             .setHandleAudioBecomingNoisy(true)
+            .setMaxSeekToPreviousPositionMs(15_000L)
             .build()
 
         player.addListener(object : Player.Listener {
@@ -269,13 +270,7 @@ class PlaybackService : MediaSessionService() {
                             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                         }
                         VolnaNotificationProvider.ACTION_PREV -> {
-                            exoPlayer?.let {
-                                if (it.hasPreviousMediaItem()) {
-                                    it.seekToPreviousMediaItem()
-                                } else {
-                                    it.seekTo(0L)
-                                }
-                            }
+                            exoPlayer?.seekToPrevious()
                             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                         }
                         VolnaNotificationProvider.ACTION_PLAY_PAUSE -> {
