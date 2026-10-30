@@ -160,6 +160,7 @@ fun PlayerScreen(vm: PlayerViewModel) {
     val shuffle by vm.shuffle.collectAsState()
     val repeat by vm.repeat.collectAsState()
     val favorites by vm.favorites.collectAsState()
+    val dislikedTracks by vm.disliked.collectAsState()
     val playlists by vm.playlists.collectAsState()
     val artworkScale by SettingsStore.artworkScale.collectAsState()
     val downloaded by vm.downloaded.collectAsState()
@@ -297,7 +298,8 @@ fun PlayerScreen(vm: PlayerViewModel) {
                         onClick = { current?.let { vm.toggleFavorite(it) } },
                     )
                     AnimatedDislikeButton(
-                        disliked = current != null && vm.isDisliked(current),
+                        disliked = current != null &&
+                            OnlineRepository.signature(current) in dislikedTracks,
                         enabled = current != null,
                         onClick = { current?.let { vm.toggleDislike(it) } },
                     )
@@ -345,7 +347,8 @@ fun PlayerScreen(vm: PlayerViewModel) {
                         onClick = { current?.let { vm.toggleFavorite(it) } },
                     )
                     AnimatedDislikeButton(
-                        disliked = current != null && vm.isDisliked(current),
+                        disliked = current != null &&
+                            OnlineRepository.signature(current) in dislikedTracks,
                         enabled = current != null,
                         onClick = { current?.let { vm.toggleDislike(it) } },
                     )

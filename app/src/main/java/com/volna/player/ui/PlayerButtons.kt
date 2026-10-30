@@ -330,28 +330,24 @@ fun ShuffleButton(
         Canvas(Modifier.size(24.dp)) {
             val unit = size.width / 24f
             val center = Offset(size.width / 2f, size.height / 2f)
-            val row = 5.2f * unit
-            val length = 20.8f * unit
-            val half = length / 2f
-            val startX = center.x - kotlin.math.sqrt(half * half - row * row)
-            val maxAngle = (
-                kotlin.math.atan2(row, center.x - startX) * 180.0 / PI
-                ).toFloat()
+            // Параллельные стрелки сверху и снизу. При включении каждая
+            // поворачивается на 45° вокруг своего начала и они пересекаются
+            // ровно по центру; начала остаются на месте.
+            val length = 18.5f * unit
+            val row = 6.54f * unit
+            val startX = center.x - row
 
-            // Начала стрелок закреплены слева. Двигаются только концы:
-            // в покое стрелки параллельны, при включении разворачиваются
-            // вокруг своих начал и пересекаются ровно по центру.
             drawUnfoldArrow(
                 color = color,
                 start = Offset(startX, center.y - row),
                 length = length,
-                angle = maxAngle * unfold,
+                angle = 45f * unfold,
             )
             drawUnfoldArrow(
                 color = color,
                 start = Offset(startX, center.y + row),
                 length = length,
-                angle = -maxAngle * unfold,
+                angle = -45f * unfold,
             )
         }
     }
