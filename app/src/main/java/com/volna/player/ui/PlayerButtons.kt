@@ -330,8 +330,8 @@ fun ShuffleButton(
         Canvas(Modifier.size(24.dp)) {
             val unit = size.width / 24f
             val center = Offset(size.width / 2f, size.height / 2f)
-            val row = 4.0f * unit
-            val length = 21.65f * unit
+            val row = 5.2f * unit
+            val length = 20.8f * unit
             val half = length / 2f
             val startX = center.x - kotlin.math.sqrt(half * half - row * row)
             val maxAngle = (
