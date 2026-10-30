@@ -226,7 +226,7 @@ private fun DownloadingGlyph(color: Color, modifier: Modifier = Modifier) {
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            tween(1100, easing = LinearEasing),
+            tween(1500, easing = LinearEasing),
             RepeatMode.Restart,
         ),
         label = "download-progress",
@@ -238,11 +238,25 @@ private fun DownloadingGlyph(color: Color, modifier: Modifier = Modifier) {
         val barLeft = 5f * unit
         val barRight = 19f * unit
 
-        // Короткая пауза в статичном положении, затем стрелка целиком
-        // уезжает вниз и скрывается за полосой.
-        val slide = ((progress - 0.12f) / 0.60f).coerceIn(0f, 1f)
-        val ease = slide * slide * (3f - 2f * slide)
-        val dy = ease * 16f * unit
+        // Цикл: плавный вход сверху -> касание полосы и короткая пауза ->
+        // погружение за полосу -> скрытая пауза. Затем всё повторяется.
+        val touch = 2f * unit
+        val hiddenBelow = 16f * unit
+        val hiddenAbove = -18f * unit
+        val dy = when {
+            progress < 0.40f -> {
+                val t = (progress / 0.40f).coerceIn(0f, 1f)
+                val ease = 1f - (1f - t) * (1f - t)
+                hiddenAbove + (touch - hiddenAbove) * ease
+            }
+            progress < 0.50f -> touch
+            progress < 0.80f -> {
+                val t = ((progress - 0.50f) / 0.30f).coerceIn(0f, 1f)
+                val ease = t * t * (3f - 2f * t)
+                touch + (hiddenBelow - touch) * ease
+            }
+            else -> hiddenBelow
+        }
 
         // Геометрия как у ic_download: стрелка не меняет размер и форму.
         clipRect(0f, 0f, size.width, barTop) {
@@ -316,24 +330,22 @@ fun AnimatedShuffleButton(
         Canvas(Modifier.size(30.dp)) {
             val left = 6.dp.toPx()
             val right = size.width - 6.dp.toPx()
-            val top = 6.dp.toPx()
-            val bottom = size.height - 6.dp.toPx()
             val mid = size.height / 2f
             val row = 4.2.dp.toPx()
             val topRow = mid - row
             val bottomRow = mid + row
 
-            // Начала стрелок закреплены на своих местах. Двигаются только
-            // наконечники: верхний опускается, нижний поднимается — так
-            // параллельные линии пересекаются.
+            // Начала стрелок закреплены. Верхний наконечник опускается
+            // ровно на место нижнего начала, нижний — на место верхнего:
+            // пересечение получается по центру, слева и справа равные части.
             drawDirectedArrow(
                 start = Offset(left, topRow),
-                end = Offset(right, topRow + (bottom - topRow) * cross),
+                end = Offset(right, topRow + (bottomRow - topRow) * cross),
                 color = color,
             )
             drawDirectedArrow(
                 start = Offset(left, bottomRow),
-                end = Offset(right, bottomRow + (top - bottomRow) * cross),
+                end = Offset(right, bottomRow + (topRow - bottomRow) * cross),
                 color = color,
             )
         }
