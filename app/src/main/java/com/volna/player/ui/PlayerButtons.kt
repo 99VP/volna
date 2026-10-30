@@ -6,7 +6,6 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -30,7 +29,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -316,70 +314,16 @@ fun AnimatedSkipButton(
 }
 
 @Composable
-fun AnimatedShuffleButton(
+fun ShuffleButton(
     active: Boolean,
     onClick: () -> Unit,
 ) {
-    val cross by animateFloatAsState(
-        targetValue = if (active) 1f else 0f,
-        animationSpec = tween(360, easing = FastOutSlowInEasing),
-        label = "shuffle-cross",
-    )
-    val color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
     IconButton(onClick = onClick) {
-        Canvas(Modifier.size(30.dp)) {
-            val left = 4.dp.toPx()
-            val right = size.width - 4.dp.toPx()
-            val mid = size.height / 2f
-            // В покое стрелки раздвинуты; при включении сходятся к центру.
-            // В конце пересечение ровно по центру, левая и правая части равны.
-            val restRow = 5.5.dp.toPx()
-            val crossRow = 4.3.dp.toPx()
-            val startOffset = restRow + (crossRow - restRow) * cross
-            val upperEnd = -restRow + (restRow + crossRow) * cross
-            val lowerEnd = restRow - (restRow + crossRow) * cross
-
-            drawDirectedArrow(
-                start = Offset(left, mid - startOffset),
-                end = Offset(right, mid + upperEnd),
-                color = color,
-            )
-            drawDirectedArrow(
-                start = Offset(left, mid + startOffset),
-                end = Offset(right, mid + lowerEnd),
-                color = color,
-            )
-        }
+        Icon(
+            painterResource(R.drawable.ic_shuffle),
+            contentDescription = "Перемешать",
+            modifier = Modifier.size(24.dp),
+            tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawDirectedArrow(
-    start: Offset,
-    end: Offset,
-    color: Color,
-) {
-    val dx = end.x - start.x
-    val dy = end.y - start.y
-    val len = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
-    if (len < 1f) return
-    val ux = dx / len
-    val uy = dy / len
-    val head = 4.8.dp.toPx()
-    val base = Offset(end.x - ux * head, end.y - uy * head)
-    drawLine(
-        color = color,
-        start = start,
-        end = base,
-        strokeWidth = 2.2.dp.toPx(),
-        cap = StrokeCap.Round,
-    )
-    val px = -uy * head * 0.55f
-    val py = ux * head * 0.55f
-    val path = Path().apply {
-        moveTo(end.x, end.y)
-        lineTo(base.x + px, base.y + py)
-        lineTo(base.x - px, base.y - py)
-        close()
-    }
-    drawPath(path, color)
 }

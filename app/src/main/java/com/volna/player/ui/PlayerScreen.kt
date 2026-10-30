@@ -501,7 +501,7 @@ private fun PlayerControls(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (!compact) {
-            AnimatedShuffleButton(
+            ShuffleButton(
                 active = shuffle,
                 onClick = { vm.toggleShuffle() },
             )
