@@ -98,7 +98,7 @@ private val PAGE_TITLES = listOf("Файлы", "Волна", "Плеер", "По
 private val FILES_PAGE = PAGE_TITLES.indexOf("Файлы")
 private val WAVE_PAGE = PAGE_TITLES.indexOf("Волна")
 private val PLAYER_PAGE = PAGE_TITLES.indexOf("Плеер")
-private val TRENDS_PAGE = PAGE_TITLES.indexOf("Тренды")
+private val TRENDS_PAGE = PAGE_TITLES.indexOf("Подбор")
 private val WATCH_PAGE = PAGE_TITLES.indexOf("Просмотр")
 
 /** Ссылка на видео из volna://watch. */
@@ -286,6 +286,13 @@ fun VolnaRoot(
                             }
                             Header(
                                 title = pageTitle,
+                                icon = when (pagerState.currentPage) {
+                                    FILES_PAGE -> R.drawable.ic_library
+                                    WAVE_PAGE -> R.drawable.ic_wave
+                                    PLAYER_PAGE -> R.drawable.ic_play
+                                    TRENDS_PAGE -> R.drawable.ic_trending
+                                    else -> R.drawable.ic_watch
+                                },
                                 showBack = pagerState.currentPage != PLAYER_PAGE,
                                 onBack = { scope.launch { pagerState.scrollToPage(PLAYER_PAGE) } },
                                 onSearch = { showSearch = true },
@@ -564,8 +571,8 @@ private fun VolnaBottomBar(
                         ) {
                             Icon(
                                 painterResource(item.icon),
-                                contentDescription = null,
-                                modifier = Modifier.size(23.dp),
+                                contentDescription = item.label,
+                                modifier = Modifier.size(24.dp),
                                 tint = if (selected) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
@@ -573,20 +580,6 @@ private fun VolnaBottomBar(
                                 },
                             )
                         }
-                        Text(
-                            item.label,
-                            maxLines = 1,
-                            softWrap = false,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 9.sp,
-                                letterSpacing = 0.sp,
-                            ),
-                            color = if (selected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
                     }
                 }
             }
@@ -597,6 +590,7 @@ private fun VolnaBottomBar(
 @Composable
 private fun Header(
     title: String,
+    icon: Int,
     showBack: Boolean,
     onBack: () -> Unit,
     onSearch: () -> Unit,
@@ -617,6 +611,13 @@ private fun Header(
         } else {
             Spacer(Modifier.width(10.dp))
         }
+        Icon(
+            painterResource(icon),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(Modifier.width(8.dp))
         Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
         IconButton(onClick = onShare) {
             Icon(painterResource(R.drawable.ic_share), contentDescription = "Поделиться")

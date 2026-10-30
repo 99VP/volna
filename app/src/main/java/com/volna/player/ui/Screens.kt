@@ -308,6 +308,15 @@ fun TrendingScreen(vm: PlayerViewModel) {
                 IconButton(onClick = { selected = null }) {
                     Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Назад")
                 }
+                Icon(
+                    painterResource(
+                        if (open.id == "charts") R.drawable.ic_trending else R.drawable.ic_wave,
+                    ),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(Modifier.width(10.dp))
                 Text(open.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             }
             when {
