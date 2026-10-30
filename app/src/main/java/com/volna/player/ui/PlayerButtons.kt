@@ -6,6 +6,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -29,6 +30,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -318,12 +320,73 @@ fun ShuffleButton(
     active: Boolean,
     onClick: () -> Unit,
 ) {
+    val unfold by animateFloatAsState(
+        targetValue = if (active) 1f else 0f,
+        animationSpec = tween(320, easing = FastOutSlowInEasing),
+        label = "shuffle-unfold",
+    )
+    val color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
     IconButton(onClick = onClick) {
-        Icon(
-            painterResource(R.drawable.ic_shuffle),
-            contentDescription = "Перемешать",
-            modifier = Modifier.size(24.dp),
-            tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Canvas(Modifier.size(24.dp)) {
+            val unit = size.width / 24f
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val row = 4.0f * unit
+            val length = 21.65f * unit
+
+            // В покое — две параллельные стрелки. При включении они
+            // разворачиваются вокруг центра и пересекаются. Длина и форма
+            // стрелок не меняются, только поворот и сдвиг.
+            drawUnfoldArrow(
+                color = color,
+                center = center,
+                length = length,
+                angle = -45f * unfold,
+                yOffset = -row * (1f - unfold),
+            )
+            drawUnfoldArrow(
+                color = color,
+                center = center,
+                length = length,
+                angle = 45f * unfold,
+                yOffset = row * (1f - unfold),
+            )
+        }
     }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawUnfoldArrow(
+    color: Color,
+    center: Offset,
+    length: Float,
+    angle: Float,
+    yOffset: Float,
+) {
+    val rad = angle * PI / 180.0
+    val dx = (kotlin.math.cos(rad) * length / 2.0).toFloat()
+    val dy = (kotlin.math.sin(rad) * length / 2.0).toFloat()
+    val start = Offset(center.x - dx, center.y - dy + yOffset)
+    val end = Offset(center.x + dx, center.y + dy + yOffset)
+    val ux = (end.x - start.x) / length
+    val uy = (end.y - start.y) / length
+    val head = 5.2.dp.toPx()
+    val half = 2.8.dp.toPx()
+    val base = Offset(end.x - ux * head, end.y - uy * head)
+    drawLine(
+        color = color,
+        start = start,
+        end = base,
+        strokeWidth = 2.dp.toPx(),
+        cap = StrokeCap.Butt,
+    )
+    val px = -uy * half
+    val py = ux * half
+    drawPath(
+        Path().apply {
+            moveTo(end.x, end.y)
+            lineTo(base.x + px, base.y + py)
+            lineTo(base.x - px, base.y - py)
+            close()
+        },
+        color,
+    )
 }
