@@ -20,13 +20,13 @@ val buildId = rootProject.file("build-number.txt").readText().trim().ifBlank { "
 
 android {
     namespace = "com.volna.player"
-    compileSdk = 35
+    compileSdk = 36
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "com.volna.player"
         minSdk = 29
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 10000 + (buildId.toIntOrNull() ?: 0)
         versionName = "1.0.11"
         buildConfigField("String", "BUILD_ID", "\"$buildId\"")
@@ -57,13 +57,12 @@ android {
 
     buildTypes {
         release {
+            if (!hasReleaseKeystore) {
+                throw GradleException("keystore.properties обязателен для release-сборки")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = if (hasReleaseKeystore) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

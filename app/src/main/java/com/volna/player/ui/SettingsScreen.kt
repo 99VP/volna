@@ -186,8 +186,13 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
         cacheTotal = usages.sumOf { it.bytes }
     }
     var showDiagnostics by remember { mutableStateOf(false) }
+    var showPrivacy by remember { mutableStateOf(false) }
     if (showDiagnostics) {
         DiagnosticsScreen(onBack = { showDiagnostics = false })
+        return
+    }
+    if (showPrivacy) {
+        PrivacyPolicyScreen(onBack = { showPrivacy = false })
         return
     }
     if (showMines) {
@@ -557,11 +562,14 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
                     }
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(onClick = { showDiagnostics = true }) { Text("Диагностика") }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = { showPrivacy = true }) {
+                        Text("Политика конфиденциальности")
+                    }
 
                     Spacer(Modifier.height(28.dp))
                     Text(
-                        "Версия ${BuildConfig.VERSION_NAME}" +
-                            if (developer) " · сборка ${BuildConfig.BUILD_ID}" else "",
+                        "Версия ${shortVersionName()}",
                         modifier = Modifier.fillMaxWidth(),
                         textAlign = TextAlign.End,
                         style = MaterialTheme.typography.bodySmall,
@@ -572,6 +580,9 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
             }
     }
 }
+
+private fun shortVersionName(): String =
+    BuildConfig.VERSION_NAME.split('.').take(2).joinToString(".")
 
 @Composable
 private fun SectionTitle(text: String) {

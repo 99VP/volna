@@ -9,7 +9,6 @@
 # Нужно для читаемых stack trace и сериализации.
 -keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
 -keepattributes SourceFile,LineNumberTable
--renamesourcefileattribute SourceFile
 
 -dontwarn org.mozilla.javascript.**
 -dontwarn javax.annotation.**

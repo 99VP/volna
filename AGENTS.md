@@ -28,10 +28,23 @@ APK: `app/build/outputs/apk/release/app-release.apk`.
 - Музыка важнее документации и комментариев. Проверять поиск, запуск,
   переключение трека, «Похожие» без перезапуска.
 - Не трогать текущий трек при перестройке очереди: только хвост.
-- `targetSdk = 35`, `minSdk = 29`, подпись — `CN=Volna`.
-- При выпуске: поднять `build-number.txt`, проверить `lintDebug`, собрать release,
-  обновить `SHA256SUMS.txt` и GitHub Release.
-- Секреты и `keystore.properties` не коммитить.
+- `targetSdk = 36`, `compileSdk = 36`, `minSdk = 29`, подпись — `CN=Volna`.
+- При выпуске: поднять `build-number.txt`, обновить `versionName`, прогнать
+  тесты и `lintDebug`, собрать подписанный release, обновить `release-notes.md`
+  (`Build: N`, SHA-256), `SHA256SUMS.txt` и создать GitHub Release с APK.
+  Можно через `tools/release.sh`. Пуш в `main` сам обновление не создаёт.
+- Секреты и `keystore.properties` не коммитить. Release без keystore должен
+  падать, debug-ключ для релиза не использовать.
+
+## План проекта и передача контекста
+- `docs/PROJECT_PLAN.md` — состояние, решения, что нельзя ломать.
+- `docs/RELEASE.md` — как выпускать: `Build: N`, SHA, GitHub Release.
+- `docs/SECURITY.md` — разрешения, exec/load, Xray/ByeDPI, Play Protect,
+  текст для апелляции.
+- Кратко: поиск разбирает исполнителя/название и не склеивает варианты;
+  обновления только через GitHub Release; `REQUEST_INSTALL_PACKAGES` нужен
+  для самообновления; Xray/ByeDPI — локальные прокси, не VpnService.
+
 
 ## Стиль
 - Короткие комментарии только там, где неочевидно.
