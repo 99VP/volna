@@ -19,4 +19,4 @@ Android может предупредить об установке APK не и�
 <!--
 Build: 119
 -->
-SHA-256 APK: `c94591b41d0e3674c9c9e7c467edd3ed2c3d6ff9f679873a44a2b09b5fd11c7c`
+SHA-256 APK: `de5176036e987a8991df444773a72bc300583e2cf5af7461c1fa0475f5ce860f`
