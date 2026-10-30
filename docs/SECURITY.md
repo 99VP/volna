@@ -100,7 +100,7 @@ Xray).
 ```text
 App: Volna — music player for Android
 Package: com.volna.player
-Version: 1.0.12 (Build 112)
+Version: 1.0.19 (Build 119)
 SHA-256: <fill after build>
 Distribution: GitHub Releases, open source: https://github.com/99VP/volna
 License: GPL-3.0

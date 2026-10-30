@@ -131,17 +131,10 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
             }
             Spacer(Modifier.weight(1f))
             Text(
-                "${BuildConfig.VERSION_NAME} · сборка ${BuildConfig.BUILD_ID}",
+                BuildConfig.VERSION_NAME,
                 modifier = Modifier.fillMaxWidth(),
                 textAlign = androidx.compose.ui.text.style.TextAlign.End,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                "код ${BuildConfig.VERSION_CODE}",
-                modifier = Modifier.fillMaxWidth(),
-                textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
