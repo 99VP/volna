@@ -50,6 +50,7 @@ fi
 
 export JAVA_HOME="${JAVA_HOME:-/home/ps1byte/tools/jdk17}"
 export ANDROID_HOME="${ANDROID_HOME:-/home/ps1byte/tools/android-sdk}"
+export PATH="$JAVA_HOME/bin:$PATH"
 
 CURRENT_BUILD="$(tr -dc '0-9' < build-number.txt)"
 NEXT_BUILD=$((CURRENT_BUILD + 1))
@@ -114,7 +115,7 @@ if [[ -x "$APKSIGNER" ]]; then
     "$APKSIGNER" verify --print-certs "$OUT" | head -4
 fi
 
-git add build-number.txt app/build.gradle.kts "$NOTES" SHA256SUMS.txt
+git add build-number.txt app/build.gradle.kts "$NOTES"
 git commit -m "Волна $VERSION"
 git tag -a "v$VERSION" -m "Волна $VERSION"
 git push origin HEAD "v$VERSION"
