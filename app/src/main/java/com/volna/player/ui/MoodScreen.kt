@@ -94,11 +94,24 @@ private val MOODS = listOf(
     ),
 )
 
+private val FEEDS = listOf(
+    MoodCard(
+        "charts", "Чарты", "то, что слушают",
+        R.drawable.ic_trending,
+        listOf(Color(0xFF3D5A80), Color(0xFF6D8FB5)),
+    ),
+    MoodCard(
+        "trending", "Тренды", "новое в музыке",
+        R.drawable.ic_wave,
+        listOf(Color(0xFFB05A32), Color(0xFFD9925E)),
+    ),
+)
+
 @Composable
-fun MoodHubScreen(vm: PlayerViewModel, onBack: () -> Unit) {
+fun MoodHubScreen(vm: PlayerViewModel, onOpenFeed: (String) -> Unit) {
     var selected by remember { mutableStateOf<MoodCard?>(null) }
-    BackHandler {
-        if (selected != null) selected = null else onBack()
+    if (selected != null) {
+        BackHandler { selected = null }
     }
     val mood = selected
     if (mood != null) {
@@ -112,23 +125,15 @@ fun MoodHubScreen(vm: PlayerViewModel, onBack: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        items(FEEDS, key = { it.id }) { item ->
+            MoodCardView(item) { onOpenFeed(item.id) }
+        }
         item(span = { GridItemSpan(maxLineSpan) }) {
-            Column(Modifier.fillMaxWidth()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            painterResource(R.drawable.ic_arrow_back),
-                            contentDescription = "Назад",
-                        )
-                    }
-                    Text(
-                        "По настроению",
-                        style = MaterialTheme.typography.headlineSmall,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
-            }
+            Text(
+                "По настроению",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
+            )
         }
         items(MOODS, key = { it.id }) { item ->
             MoodCardView(item) { selected = item }
@@ -265,8 +270,12 @@ private fun MoodTracksScreen(vm: PlayerViewModel, mood: MoodCard, onBack: () -> 
                             "Пока не нашёл треки под это настроение",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        TextButton(onClick = { vm.loadMood(mood.id, force = true) }) {
-                            Text("Попробовать снова")
+                        IconButton(onClick = { vm.loadMood(mood.id, force = true) }) {
+                            Icon(
+                                painterResource(R.drawable.ic_refresh),
+                                contentDescription = "Обновить",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
                         }
                     }
                     else -> LazyColumn(Modifier.fillMaxSize()) {
@@ -275,7 +284,13 @@ private fun MoodTracksScreen(vm: PlayerViewModel, mood: MoodCard, onBack: () -> 
                                 Modifier.padding(horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                TextButton(onClick = { vm.playTracks(tracks, 0) }) { Text("Играть все") }
+                                IconButton(onClick = { vm.playTracks(tracks, 0) }) {
+                                    Icon(
+                                        painterResource(R.drawable.ic_play),
+                                        contentDescription = "Играть все",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
                             }
                         }
                         itemsIndexed(tracks) { index, track ->

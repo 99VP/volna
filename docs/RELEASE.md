@@ -12,15 +12,15 @@ GitHub Release нет, баннера обновления не будет, да
 
 - `build-number.txt` — внутренний номер сборки. Увеличивается на 1
   при каждом выпуске.
-- `versionCode = 10000 + build-number` (например, 121 → 10121).
-- `versionName` — человеческая версия (`1.0.21`).
+- `versionCode = 10000 + build-number` (например, 122 → 10122).
+- `versionName` — человеческая версия (`1.0.22`).
 - В настройках показывается `1.0` (major.minor); полная версия,
   `сборка` и `код` — в диагностике.
 - В описании релиза обязательно должны быть строки:
 
 ```text
 <!--
-Build: 121
+Build: 122
 -->
 SHA-256 APK: `<64 hex>`
 ```
@@ -36,7 +36,7 @@ export ANDROID_HOME=/home/ps1byte/tools/android-sdk
 export GITHUB_TOKEN=...
 
 # код уже закоммичен в main, release-notes.md содержит новый раздел
-tools/release.sh 1.0.21
+tools/release.sh 1.0.22
 ```
 
 Скрипт:
@@ -64,13 +64,13 @@ export ANDROID_HOME=/home/ps1byte/tools/android-sdk
 ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
 
 APK=app/build/outputs/apk/release/app-release.apk
-cp "$APK" Volna-1.0.21.apk
-sha256sum Volna-1.0.21.apk
-$ANDROID_HOME/build-tools/36.0.0/apksigner verify --print-certs Volna-1.0.21.apk
+cp "$APK" Volna-1.0.22.apk
+sha256sum Volna-1.0.22.apk
+$ANDROID_HOME/build-tools/36.0.0/apksigner verify --print-certs Volna-1.0.22.apk
 
 # 2. обновить SHA256SUMS.txt и release-notes.md
 # 3. git add/commit/tag/push
-# 4. GitHub → Releases → Draft a new release → tag v1.0.21
+# 4. GitHub → Releases → Draft a new release → tag v1.0.22
 #    прикрепить APK и SHA256SUMS.txt, вставить release-notes.md
 ```
 
@@ -81,10 +81,10 @@ curl -sS https://api.github.com/repos/99VP/volna/releases/latest \
   | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['tag_name']); print(d['body'])"
 ```
 
-В теле должны быть `Build: 121` и правильный SHA-256. На телефоне:
+В теле должны быть `Build: 122` и правильный SHA-256. На телефоне:
 открыть настройки (проверка принудительная) или подождать до 10 минут /
 перезапустить приложение. Должен появиться баннер «Доступна версия
-1.0.21».
+1.0.22».
 
 ## Если обновление не появилось
 

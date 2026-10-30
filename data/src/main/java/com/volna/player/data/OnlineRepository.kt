@@ -236,7 +236,7 @@ object OnlineRepository {
                 matches = { t ->
                     MusicFilter.moods(text(t)).contains("party") ||
                         MusicFilter.soundTags(text(t)).any { it == "bass" || it == "remix" } ||
-                        MusicFilter.genreHints(text(t)).any { it == "electronic" || it == "rap" } ||
+                        MusicFilter.genreHints(text(t)).any { it == "electronic" } ||
                         listOf("бодр", "energy", "dance", "party", "кач", "club")
                             .any { text(t).contains(it, true) }
                 },
@@ -323,9 +323,11 @@ object OnlineRepository {
                 pool.putIfAbsent(track.id, track)
             }
         }
-        val strict = pool.values.filter(spec.matches)
-        val source = if (strict.isNotEmpty()) strict else pool.values.toList()
-        val scored = source.mapNotNull { track ->
+        val strict = pool.values.filter {
+            signature(it) !in taste.disliked && spec.matches(it)
+        }
+        if (strict.isEmpty()) return@withContext emptyList()
+        val scored = strict.mapNotNull { track ->
             var score = factorScore(
                 track,
                 taste.artists.toSet(),
@@ -439,8 +441,8 @@ object OnlineRepository {
         val pairs = ArrayList<Pair<String, String>>()
         val region = if (wantRu) "russia" else "world"
         runCatching { shazamChart(region) }.getOrDefault(emptyList()).let { pairs += it }
-        runCatching { appleChart(if (wantRu) "ru" else "us", 25) }.getOrDefault(emptyList()).let { pairs += it }
-        runCatching { deezerChart(50) }.getOrDefault(emptyList()).let { pairs += it }
+        runCatching { appleChart(if (wantRu) "ru" else "us", 50) }.getOrDefault(emptyList()).let { pairs += it }
+        runCatching { deezerChart(100) }.getOrDefault(emptyList()).let { pairs += it }
         val chart = pairs
             .filter { pair ->
                 when {
@@ -449,7 +451,7 @@ object OnlineRepository {
                     else -> !MusicFilter.isRussianText(pair.second)
                 }
             }
-            .take(24)
+            .take(36)
         if (chart.isNotEmpty()) {
             val resolved = coroutineScope {
                 chart.map { (artist, title) ->

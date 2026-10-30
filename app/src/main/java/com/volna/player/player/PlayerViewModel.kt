@@ -118,9 +118,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     val exporting: StateFlow<Boolean> = _exporting.asStateFlow()
 
     val trendFolders: List<TrendFolder> = listOf(
-        TrendFolder("charts", "Чарты", "русские хиты"),
+        TrendFolder("charts", "Чарты", "то, что слушают"),
         TrendFolder("trending", "Тренды", "новое в музыке"),
-        TrendFolder("recommended", "Рекомендации", "по настроению"),
     )
 
     private val _trendTracks = MutableStateFlow<Map<String, List<Track>>>(emptyMap())

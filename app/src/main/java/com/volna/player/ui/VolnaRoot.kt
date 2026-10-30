@@ -94,7 +94,7 @@ import com.volna.player.player.PlayerViewModel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-private val PAGE_TITLES = listOf("Файлы", "Волна", "Плеер", "Тренды", "Просмотр")
+private val PAGE_TITLES = listOf("Файлы", "Волна", "Плеер", "Подбор", "Просмотр")
 private val FILES_PAGE = PAGE_TITLES.indexOf("Файлы")
 private val WAVE_PAGE = PAGE_TITLES.indexOf("Волна")
 private val PLAYER_PAGE = PAGE_TITLES.indexOf("Плеер")
@@ -280,7 +280,7 @@ fun VolnaRoot(
                                 FILES_PAGE -> "Файлы"
                                 WAVE_PAGE -> "Волна"
                                 PLAYER_PAGE -> "Плеер"
-                                TRENDS_PAGE -> "Тренды"
+                                TRENDS_PAGE -> "Подбор"
                                 WATCH_PAGE -> "Просмотр"
                                 else -> "Волна"
                             }
@@ -526,7 +526,7 @@ private fun VolnaBottomBar(
         BottomItem(FILES_PAGE, R.drawable.ic_library, "Файлы"),
         BottomItem(WAVE_PAGE, R.drawable.ic_wave, "Волна"),
         BottomItem(PLAYER_PAGE, R.drawable.ic_play, "Плеер"),
-        BottomItem(TRENDS_PAGE, R.drawable.ic_trending, "Тренды"),
+        BottomItem(TRENDS_PAGE, R.drawable.ic_trending, "Подбор"),
         BottomItem(-1, R.drawable.ic_settings, "Настройки"),
     )
     Surface(color = MaterialTheme.colorScheme.surface) {

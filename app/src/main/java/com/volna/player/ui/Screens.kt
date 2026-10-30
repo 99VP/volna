@@ -294,16 +294,10 @@ fun TrendingScreen(vm: PlayerViewModel) {
 
     BackHandler(enabled = selected != null) { selected = null }
 
-    LaunchedEffect(Unit) {
-        folders.filter { it.id != "recommended" }.forEach { vm.loadTrend(it.id) }
-    }
+    LaunchedEffect(Unit) { folders.forEach { vm.loadTrend(it.id) } }
 
     val open = selected
     if (open != null) {
-        if (open.id == "recommended") {
-            MoodHubScreen(vm, onBack = { selected = null })
-            return
-        }
         val list = tracksMap[open.id].orEmpty()
         val isLoading = open.id in loading
         Column(Modifier.fillMaxSize()) {
@@ -326,8 +320,12 @@ fun TrendingScreen(vm: PlayerViewModel) {
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Text("Не удалось загрузить", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    TextButton(onClick = { vm.loadTrend(open.id, force = true) }) {
-                        Text("Обновление")
+                    IconButton(onClick = { vm.loadTrend(open.id, force = true) }) {
+                        Icon(
+                            painterResource(R.drawable.ic_refresh),
+                            contentDescription = "Обновить",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
                     }
                 }
                 else -> LazyColumn(Modifier.fillMaxSize()) {
@@ -336,9 +334,19 @@ fun TrendingScreen(vm: PlayerViewModel) {
                             Modifier.padding(horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            TextButton(onClick = { vm.playTracks(list, 0) }) { Text("Играть все") }
-                            TextButton(onClick = { vm.loadTrend(open.id, force = true) }) {
-                                Text("Обновление")
+                            IconButton(onClick = { vm.playTracks(list, 0) }) {
+                                Icon(
+                                    painterResource(R.drawable.ic_play),
+                                    contentDescription = "Играть все",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            IconButton(onClick = { vm.loadTrend(open.id, force = true) }) {
+                                Icon(
+                                    painterResource(R.drawable.ic_refresh),
+                                    contentDescription = "Обновить",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
                     }
@@ -352,54 +360,10 @@ fun TrendingScreen(vm: PlayerViewModel) {
         return
     }
 
-    LazyColumn(Modifier.fillMaxSize()) {
-        items(folders, key = { it.id }) { folder ->
-            val list = tracksMap[folder.id].orEmpty()
-            val isLoading = folder.id in loading
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable { selected = folder }
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    painterResource(
-                        when (folder.id) {
-                            "charts" -> R.drawable.ic_trending
-                            "trending" -> R.drawable.ic_wave
-                            else -> R.drawable.ic_mood_calm
-                        },
-                    ),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(folder.title, style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        if (folder.id == "recommended") {
-                            folder.subtitle
-                        } else if (isLoading) {
-                            "Загрузка..."
-                        } else {
-                            "${folder.subtitle} · ${list.size}"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                IconButton(onClick = { vm.loadTrend(folder.id, force = true) }) {
-                    Icon(
-                        painterResource(R.drawable.ic_refresh),
-                        contentDescription = "Обновить",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-        }
-    }
+    MoodHubScreen(
+        vm = vm,
+        onOpenFeed = { id -> selected = folders.firstOrNull { it.id == id } },
+    )
 }
 
 // ============================ МОЯ ВОЛНА ============================
