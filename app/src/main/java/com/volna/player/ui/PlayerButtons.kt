@@ -332,23 +332,26 @@ fun ShuffleButton(
             val center = Offset(size.width / 2f, size.height / 2f)
             val row = 4.0f * unit
             val length = 21.65f * unit
+            val half = length / 2f
+            val startX = center.x - kotlin.math.sqrt(half * half - row * row)
+            val maxAngle = (
+                kotlin.math.atan2(row, center.x - startX) * 180.0 / PI
+                ).toFloat()
 
-            // В покое — две параллельные стрелки. При включении они
-            // разворачиваются вокруг центра и пересекаются. Длина и форма
-            // стрелок не меняются, только поворот и сдвиг.
+            // Начала стрелок закреплены слева. Двигаются только концы:
+            // в покое стрелки параллельны, при включении разворачиваются
+            // вокруг своих начал и пересекаются ровно по центру.
             drawUnfoldArrow(
                 color = color,
-                center = center,
+                start = Offset(startX, center.y - row),
                 length = length,
-                angle = -45f * unfold,
-                yOffset = -row * (1f - unfold),
+                angle = maxAngle * unfold,
             )
             drawUnfoldArrow(
                 color = color,
-                center = center,
+                start = Offset(startX, center.y + row),
                 length = length,
-                angle = 45f * unfold,
-                yOffset = row * (1f - unfold),
+                angle = -maxAngle * unfold,
             )
         }
     }
@@ -356,16 +359,15 @@ fun ShuffleButton(
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawUnfoldArrow(
     color: Color,
-    center: Offset,
+    start: Offset,
     length: Float,
     angle: Float,
-    yOffset: Float,
 ) {
     val rad = angle * PI / 180.0
-    val dx = (kotlin.math.cos(rad) * length / 2.0).toFloat()
-    val dy = (kotlin.math.sin(rad) * length / 2.0).toFloat()
-    val start = Offset(center.x - dx, center.y - dy + yOffset)
-    val end = Offset(center.x + dx, center.y + dy + yOffset)
+    val end = Offset(
+        start.x + (kotlin.math.cos(rad) * length).toFloat(),
+        start.y + (kotlin.math.sin(rad) * length).toFloat(),
+    )
     val ux = (end.x - start.x) / length
     val uy = (end.y - start.y) / length
     val head = 5.2.dp.toPx()
