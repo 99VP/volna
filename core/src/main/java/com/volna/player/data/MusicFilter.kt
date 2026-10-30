@@ -143,20 +143,21 @@ object MusicFilter {
     /**
      * Разбирает "Исполнитель - Название" и отдаёт канал, если разделителя нет.
      * Понимает китайские тире, полноширинные скобки и пометки вроде "(官方MV)".
+     * Служебные пометки в названии сохраняются — по ним видно варианты.
      */
     fun splitArtistTitle(rawTitle: String, channel: String = ""): ArtistTitle {
-        val clean = cleanSongTitle(rawTitle)
+        val clean = rawTitle.replace(Regex("\\s+"), " ").trim()
         val channelName = cleanArtistName(channel)
         for (sep in SEPARATORS) {
-            val idx = clean.indexOf(sep)
+            val idx = separatorIndex(clean, sep)
             if (idx <= 0 || idx + sep.length >= clean.length) continue
             val left = clean.substring(0, idx).trim()
             val right = clean.substring(idx + sep.length).trim()
             if (left.isBlank() || right.isBlank()) continue
             if (VERSION_ONLY.matches(left) || VERSION_ONLY.matches(right)) continue
             val ck = artistKey(channelName)
-            val lk = artistKey(left)
-            val rk = artistKey(right)
+            val lk = artistKey(cleanSongTitle(left))
+            val rk = artistKey(cleanSongTitle(right))
             val artist: String
             val song: String
             when {
@@ -174,10 +175,26 @@ object MusicFilter {
                 }
             }
             if (artist.length in 1..60 && song.length in 1..160) {
-                return ArtistTitle(artist, cleanSongTitle(song).ifBlank { song })
+                val cleanArtist = cleanSongTitle(artist).ifBlank { artist }
+                return ArtistTitle(cleanArtistName(cleanArtist), song)
             }
         }
         return ArtistTitle(channelName, clean)
+    }
+
+    /** Разделитель только вне скобок: "Song (Live - 2024)" не разрезается. */
+    private fun separatorIndex(text: String, sep: String): Int {
+        var depth = 0
+        var i = 0
+        while (i <= text.length - sep.length) {
+            when (text[i]) {
+                '(', '[', '（', '【' -> depth++
+                ')', ']', '）', '】' -> depth = (depth - 1).coerceAtLeast(0)
+            }
+            if (depth == 0 && text.startsWith(sep, i)) return i
+            i++
+        }
+        return -1
     }
 
     /** "Artist - Topic", "ArtistVEVO", "周杰伦官方频道" -> чистое имя. */

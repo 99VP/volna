@@ -11,9 +11,9 @@ internal fun songPriority(t: Track, query: String? = null): Int {
     if (!query.isNullOrBlank()) {
         val q = MusicFilter.normalizeSearch(query)
         val parts = MusicFilter.splitArtistTitle(query)
-        val title = MusicFilter.normalizeSearch(t.title)
+        val title = MusicFilter.normalizeSearch(MusicFilter.cleanSongTitle(t.title))
         val artist = MusicFilter.normalizeSearch(t.artist)
-        val qTitle = MusicFilter.normalizeSearch(parts.title)
+        val qTitle = MusicFilter.normalizeSearch(MusicFilter.cleanSongTitle(parts.title))
         val qArtist = MusicFilter.normalizeSearch(parts.artist)
 
         if (qArtist.isNotBlank() && qTitle.isNotBlank() && qArtist != qTitle) {

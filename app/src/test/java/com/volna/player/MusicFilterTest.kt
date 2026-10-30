@@ -42,7 +42,8 @@ class MusicFilterTest {
     fun splitsArtistAndSongFromTitle() {
         val chinese = MusicFilter.splitArtistTitle("周杰伦 - 晴天 (Official Video)", "周杰伦 - Topic")
         assertEquals("周杰伦", chinese.artist)
-        assertEquals("晴天", chinese.title)
+        assertEquals("晴天 (Official Video)", chinese.title)
+        assertEquals("晴天", MusicFilter.cleanSongTitle(chinese.title))
 
         val reversed = MusicFilter.splitArtistTitle("晴天 - 周杰伦", "周杰伦")
         assertEquals("周杰伦", reversed.artist)
@@ -50,7 +51,7 @@ class MusicFilterTest {
 
         val label = MusicFilter.splitArtistTitle("Jay Chou - 晴天 [官方MV]", "Some Label")
         assertEquals("Jay Chou", label.artist)
-        assertEquals("晴天", label.title)
+        assertEquals("晴天 [官方MV]", label.title)
 
         val fullWidth = MusicFilter.splitArtistTitle("周杰伦－晴天", "")
         assertEquals("周杰伦", fullWidth.artist)
@@ -63,6 +64,10 @@ class MusicFilterTest {
         val variant = MusicFilter.splitArtistTitle("Song - Live", "Artist")
         assertEquals("Artist", variant.artist)
         assertEquals("Song - Live", variant.title)
+
+        val insideBrackets = MusicFilter.splitArtistTitle("Song (Live - 2024)", "Artist")
+        assertEquals("Artist", insideBrackets.artist)
+        assertEquals("Song (Live - 2024)", insideBrackets.title)
     }
 
     @Test
