@@ -351,6 +351,32 @@ object MusicFilter {
     fun isCyrillic(text: String): Boolean =
         Regex("[а-яё]").findAll(text.lowercase()).count() >= 3
 
+    /**
+     * Похоже ли название на русский текст. Отсекает узбекскую/казахскую/
+     * украинскую кириллицу, латиницу и имена с характерными нерусскими
+     * окончаниями. Нужно для вкладки «Русские хиты», где чарты региона
+     * содержат песни на разных языках.
+     */
+    fun isRussianText(text: String): Boolean {
+        val t = text.lowercase().trim()
+        if (t.isEmpty()) return false
+        val foreignLetters =
+            "ғқўҳңәөұүһҷӣӯіїєґђћљњџѓќѕ"
+        if (t.any { it in foreignLetters }) return false
+        val cyr = t.count { it in 'а'..'я' || it == 'ё' }
+        if (cyr < 2) return false
+        val lat = t.count { it in 'a'..'z' }
+        val letters = cyr + lat
+        if (letters == 0 || cyr.toFloat() / letters < 0.6f) return false
+        val foreignEnding = Regex(
+            "(?iu)(?:джан|жон|чон|бек|заде|оглы|кызы|швили|дзе)$",
+        )
+        for (word in Regex("[\\p{L}]+").findAll(t)) {
+            if (foreignEnding.containsMatchIn(word.value)) return false
+        }
+        return true
+    }
+
     /** Иероглифы, кана, хангыль — для китайских/японских/корейских запросов. */
     fun hasCjk(text: String): Boolean = text.any {
         it.code in 0x3040..0x30FF || it.code in 0x3400..0x9FFF ||

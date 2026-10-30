@@ -83,4 +83,18 @@ class MusicFilterTest {
         assertEquals(listOf("周杰伦", "晴天"), MusicFilter.queryTokens("周杰伦 晴天"))
         assertEquals(listOf("王菲"), MusicFilter.queryTokens("王菲"))
     }
+
+    @Test
+    fun russianTrendsRejectOtherLanguages() {
+        assertFalse(MusicFilter.isRussianText("Соғиндим бугун"))
+        assertFalse(MusicFilter.isRussianText("Йолғонмиди Айт"))
+        assertFalse(MusicFilter.isRussianText("Arshavir Martirosyan"))
+        assertFalse(MusicFilter.isRussianText("СУДЬБА | JAKATAGIR | ARMENIAN SO..."))
+        assertFalse(MusicFilter.isRussianText("Вадичон Азизов“Мехрубоном“2026"))
+
+        assertTrue(MusicFilter.isRussianText("Огонь в душе"))
+        assertTrue(MusicFilter.isRussianText("Слишком поздно"))
+        assertTrue(MusicFilter.isRussianText("Луиза"))
+        assertTrue(MusicFilter.isRussianText("КОД ГИАС"))
+    }
 }

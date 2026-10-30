@@ -297,8 +297,10 @@ object OnlineRepository {
         runCatching { appleChart(if (wantRu) "ru" else "us", 25) }.getOrDefault(emptyList()).let { pairs += it }
         runCatching { deezerChart(50) }.getOrDefault(emptyList()).let { pairs += it }
         val chart = pairs
-            .filter { MusicFilter.isCyrillic(it.first + " " + it.second) == wantRu }
-            .ifEmpty { pairs }
+            .filter {
+                if (wantRu) MusicFilter.isRussianText(it.second)
+                else !MusicFilter.isRussianText(it.second)
+            }
             .take(24)
         if (chart.isNotEmpty()) {
             val resolved = coroutineScope {
@@ -310,18 +312,21 @@ object OnlineRepository {
         }
 
         if (out.isNotEmpty()) {
-            // один стиль/язык, без «солянки»: фильтруем по языку вкладки
+            // Один язык во вкладке: чарты региона содержат узбекские,
+            // армянские и другие песни, поэтому фильтруем именно название.
             val list = out.values.toList()
             val langFiltered = list.filter {
-                MusicFilter.isCyrillic(it.title + " " + it.artist) == wantRu
+                if (wantRu) MusicFilter.isRussianText(it.title)
+                else !MusicFilter.isRussianText(it.title)
             }
-            val basis = langFiltered.ifEmpty { list }
-            return@withContext spread(
-                capPerArtist(
-                    dedupe(basis.sortedByDescending { songPriority(it) }),
-                    2,
-                ),
-            ).take(60)
+            if (langFiltered.isNotEmpty()) {
+                return@withContext spread(
+                    capPerArtist(
+                        dedupe(langFiltered.sortedByDescending { songPriority(it) }),
+                        2,
+                    ),
+                ).take(60)
+            }
         }
 
         // 3) запасной вариант: общие запросы (год берём текущий, без зашитых песен)
@@ -347,6 +352,10 @@ object OnlineRepository {
         }
         dedupe(parts.flatten())
             .filter { looksLikeSong(it, maxSec = 300) }
+            .filter {
+                if (wantRu) MusicFilter.isRussianText(it.title)
+                else !MusicFilter.isRussianText(it.title)
+            }
             .let { spread(capPerArtist(it, 2)) }
             .take(60)
     }
