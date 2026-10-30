@@ -138,7 +138,7 @@ print(json.dumps({
 }))
 PY
 
-curl -sS -f -X POST \
+curl -sS -f --retry 3 --retry-delay 2 -X POST \
     -H "Authorization: Bearer $GITHUB_TOKEN" \
     -H "Accept: application/vnd.github+json" \
     "https://api.github.com/repos/$REPO/releases" \
@@ -157,17 +157,19 @@ curl -sS -f -X POST \
     --data-binary @"$OUT" \
     "$UPLOAD_URL?name=$OUT" > /dev/null
 
-curl -sS -f -X POST \
+curl -sS -f --retry 3 --retry-delay 2 -X POST \
     -H "Authorization: Bearer $GITHUB_TOKEN" \
     -H "Content-Type: application/vnd.android.package-archive" \
     --data-binary @"$OUT" \
     "$UPLOAD_URL?name=$OUT" > /dev/null
 
-curl -sS -f -X POST \
+if ! curl -sS -f --retry 3 --retry-delay 2 -X POST \
     -H "Authorization: Bearer $GITHUB_TOKEN" \
     -H "Content-Type: text/plain" \
     --data-binary @SHA256SUMS.txt \
-    "$UPLOAD_URL?name=SHA256SUMS.txt" > /dev/null
+    "$UPLOAD_URL?name=SHA256SUMS.txt" > /dev/null; then
+    echo "warning: SHA256SUMS.txt upload failed; upload it manually" >&2
+fi
 
 echo "Released v$VERSION"
 echo "APK: $OUT"
