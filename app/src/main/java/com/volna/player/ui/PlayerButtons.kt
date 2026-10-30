@@ -328,13 +328,13 @@ fun AnimatedShuffleButton(
     val color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
     IconButton(onClick = onClick) {
         Canvas(Modifier.size(30.dp)) {
-            val left = 6.dp.toPx()
-            val right = size.width - 6.dp.toPx()
+            val left = 4.dp.toPx()
+            val right = size.width - 4.dp.toPx()
             val mid = size.height / 2f
             // В покое стрелки раздвинуты; при включении сходятся к центру.
             // В конце пересечение ровно по центру, левая и правая части равны.
             val restRow = 5.5.dp.toPx()
-            val crossRow = 3.5.dp.toPx()
+            val crossRow = 4.3.dp.toPx()
             val startOffset = restRow + (crossRow - restRow) * cross
             val upperEnd = -restRow + (restRow + crossRow) * cross
             val lowerEnd = restRow - (restRow + crossRow) * cross
