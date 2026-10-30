@@ -294,10 +294,16 @@ fun TrendingScreen(vm: PlayerViewModel) {
 
     BackHandler(enabled = selected != null) { selected = null }
 
-    LaunchedEffect(Unit) { folders.forEach { vm.loadTrend(it.id) } }
+    LaunchedEffect(Unit) {
+        folders.filter { it.id != "recommended" }.forEach { vm.loadTrend(it.id) }
+    }
 
     val open = selected
     if (open != null) {
+        if (open.id == "recommended") {
+            MoodHubScreen(vm, onBack = { selected = null })
+            return
+        }
         val list = tracksMap[open.id].orEmpty()
         val isLoading = open.id in loading
         Column(Modifier.fillMaxSize()) {
@@ -358,7 +364,13 @@ fun TrendingScreen(vm: PlayerViewModel) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    painterResource(R.drawable.ic_trending),
+                    painterResource(
+                        when (folder.id) {
+                            "charts" -> R.drawable.ic_trending
+                            "trending" -> R.drawable.ic_wave
+                            else -> R.drawable.ic_mood_calm
+                        },
+                    ),
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                 )
@@ -366,7 +378,13 @@ fun TrendingScreen(vm: PlayerViewModel) {
                 Column(Modifier.weight(1f)) {
                     Text(folder.title, style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        if (isLoading) "Загрузка..." else "${folder.subtitle} · ${list.size}",
+                        if (folder.id == "recommended") {
+                            folder.subtitle
+                        } else if (isLoading) {
+                            "Загрузка..."
+                        } else {
+                            "${folder.subtitle} · ${list.size}"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -402,7 +420,7 @@ fun WaveScreen(vm: PlayerViewModel) {
             tracks.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        "Послушай и полайкай треки - соберу волну под тебя. " +
+                        "Добавь любимые треки в избранное — соберу волну по ним. " +
                             "Без сети волна собирается из музыки на телефоне.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(24.dp),
@@ -430,6 +448,14 @@ fun WaveScreen(vm: PlayerViewModel) {
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                         )
                     }
+                }
+                item {
+                    Text(
+                        "По твоему избранному",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
                 }
                 item {
                     Row(

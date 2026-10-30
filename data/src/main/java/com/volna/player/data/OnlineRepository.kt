@@ -203,6 +203,149 @@ object OnlineRepository {
     private fun currentYear(): String =
         Calendar.getInstance().get(Calendar.YEAR).toString()
 
+    private data class MoodSpec(
+        val queries: List<String>,
+        val contextMoods: Set<String>,
+        val matches: (Track) -> Boolean,
+    )
+
+    private fun moodSpec(mood: String): MoodSpec? {
+        fun text(t: Track) = t.title + " " + t.artist
+        return when (mood) {
+            "calm" -> MoodSpec(
+                queries = listOf(
+                    "спокойная музыка",
+                    "chill relaxing music",
+                    "lofi study music",
+                ),
+                contextMoods = setOf("calm"),
+                matches = { t ->
+                    MusicFilter.moods(text(t)).contains("calm") ||
+                        MusicFilter.soundTags(text(t)).any { it == "lofi" || it == "acoustic" } ||
+                        listOf("calm", "chill", "relax", "спокой", "лофи", "акустик", "пиано", "piano")
+                            .any { text(t).contains(it, true) }
+                },
+            )
+            "energy" -> MoodSpec(
+                queries = listOf(
+                    "бодрая музыка",
+                    "energetic songs",
+                    "party music mix",
+                ),
+                contextMoods = setOf("party"),
+                matches = { t ->
+                    MusicFilter.moods(text(t)).contains("party") ||
+                        MusicFilter.soundTags(text(t)).any { it == "bass" || it == "remix" } ||
+                        MusicFilter.genreHints(text(t)).any { it == "electronic" || it == "rap" } ||
+                        listOf("бодр", "energy", "dance", "party", "кач", "club")
+                            .any { text(t).contains(it, true) }
+                },
+            )
+            "sad" -> MoodSpec(
+                queries = listOf(
+                    "грустная музыка",
+                    "sad songs",
+                    "sad music mix",
+                ),
+                contextMoods = setOf("sad"),
+                matches = { t ->
+                    MusicFilter.moods(text(t)).contains("sad") ||
+                        listOf("груст", "sad", "плач", "слез", "одинок")
+                            .any { text(t).contains(it, true) }
+                },
+            )
+            "love" -> MoodSpec(
+                queries = listOf(
+                    "романтическая музыка",
+                    "love songs",
+                    "romantic music",
+                ),
+                contextMoods = setOf("love"),
+                matches = { t ->
+                    MusicFilter.moods(text(t)).contains("love") ||
+                        listOf("love", "люб", "романт", "сердце")
+                            .any { text(t).contains(it, true) }
+                },
+            )
+            "instrumental" -> MoodSpec(
+                queries = listOf(
+                    "музыка без слов",
+                    "instrumental music",
+                    "piano instrumental",
+                ),
+                contextMoods = emptySet(),
+                matches = { t ->
+                    MusicFilter.soundTags(text(t)).contains("instrumental") ||
+                        listOf("instrumental", "без слов", "минус", "piano", "пиано")
+                            .any { text(t).contains(it, true) }
+                },
+            )
+            "night" -> MoodSpec(
+                queries = listOf(
+                    "ночная музыка",
+                    "night drive music",
+                    "late night songs",
+                ),
+                contextMoods = setOf("calm", "nostalgia"),
+                matches = { t ->
+                    MusicFilter.moods(text(t)).any { it == "calm" || it == "nostalgia" } ||
+                        listOf("night", "ноч", "дорога", "луна", "late night")
+                            .any { text(t).contains(it, true) }
+                },
+            )
+            else -> null
+        }
+    }
+
+    /** Треки под настроение: поиск по настроению + вкус из избранного/истории/поиска. */
+    suspend fun recommendMood(
+        mood: String,
+        taste: MyWaveTaste,
+        limit: Int = 40,
+    ): List<Track> = withContext(Dispatchers.IO) {
+        val spec = moodSpec(mood) ?: return@withContext emptyList()
+        val queries = LinkedHashSet<String>()
+        queries += spec.queries
+        taste.artists.take(2).forEach { artist ->
+            queries += "$artist ${spec.queries.first()}"
+        }
+        val parts = coroutineScope {
+            queries.take(6).map { query ->
+                async {
+                    runCatching { search(ServiceList.YouTube, query, 25) }
+                        .getOrDefault(emptyList())
+                }
+            }.awaitAll()
+        }
+        val pool = LinkedHashMap<String, Track>()
+        for (track in parts.flatten()) {
+            if (looksLikeSong(track, maxSec = 20 * 60L)) {
+                pool.putIfAbsent(track.id, track)
+            }
+        }
+        val strict = pool.values.filter(spec.matches)
+        val source = if (strict.isNotEmpty()) strict else pool.values.toList()
+        val scored = source.mapNotNull { track ->
+            var score = factorScore(
+                track,
+                taste.artists.toSet(),
+                taste.moods,
+                spec.contextMoods,
+                taste.soundTags,
+                taste.seedYears,
+                taste.preferRu,
+                taste.languageFilter,
+                taste.heard,
+                taste.scripts,
+                taste.genres,
+            )
+            if (spec.matches(track)) score += 1.5
+            if (score.isFinite()) track to score else null
+        }.sortedByDescending { it.second }.map { it.first }
+        spread(capPerArtist(dedupe(scored), 2)).take(limit)
+    }
+
+
     /** Треки из живого чарта-«киоска» сервиса. */
     private fun kioskTracks(service: StreamingService, preferred: List<String>): List<Track> {
         val kioskList = service.kioskList
@@ -274,7 +417,9 @@ object OnlineRepository {
      * зашитых названий.
      */
     suspend fun trending(kind: String): List<Track> = withContext(Dispatchers.IO) {
-        val wantRu = kind != "hot"
+        val wantRu = kind == "charts" || kind == "new"
+        val foreignOnly = kind == "hot"
+        val filterLanguage = wantRu || foreignOnly
         val out = LinkedHashMap<String, Track>()
 
         fun putAll(list: List<Track>) {
@@ -297,9 +442,12 @@ object OnlineRepository {
         runCatching { appleChart(if (wantRu) "ru" else "us", 25) }.getOrDefault(emptyList()).let { pairs += it }
         runCatching { deezerChart(50) }.getOrDefault(emptyList()).let { pairs += it }
         val chart = pairs
-            .filter {
-                if (wantRu) MusicFilter.isRussianText(it.second)
-                else !MusicFilter.isRussianText(it.second)
+            .filter { pair ->
+                when {
+                    !filterLanguage -> true
+                    wantRu -> MusicFilter.isRussianText(pair.second)
+                    else -> !MusicFilter.isRussianText(pair.second)
+                }
             }
             .take(24)
         if (chart.isNotEmpty()) {
@@ -316,8 +464,11 @@ object OnlineRepository {
             // армянские и другие песни, поэтому фильтруем именно название.
             val list = out.values.toList()
             val langFiltered = list.filter {
-                if (wantRu) MusicFilter.isRussianText(it.title)
-                else !MusicFilter.isRussianText(it.title)
+                when {
+                    !filterLanguage -> true
+                    wantRu -> MusicFilter.isRussianText(it.title)
+                    else -> !MusicFilter.isRussianText(it.title)
+                }
             }
             if (langFiltered.isNotEmpty()) {
                 return@withContext spread(
@@ -353,8 +504,11 @@ object OnlineRepository {
         dedupe(parts.flatten())
             .filter { looksLikeSong(it, maxSec = 300) }
             .filter {
-                if (wantRu) MusicFilter.isRussianText(it.title)
-                else !MusicFilter.isRussianText(it.title)
+                when {
+                    !filterLanguage -> true
+                    wantRu -> MusicFilter.isRussianText(it.title)
+                    else -> !MusicFilter.isRussianText(it.title)
+                }
             }
             .let { spread(capPerArtist(it, 2)) }
             .take(60)
@@ -566,7 +720,7 @@ object OnlineRepository {
 
     suspend fun myWave(taste: MyWaveTaste, hits: List<Track>): List<Track> = withContext(Dispatchers.IO) {
         if (taste.seeds.isEmpty() && taste.artists.isEmpty()) {
-            return@withContext runCatching { trending("new") }.getOrDefault(emptyList())
+            return@withContext runCatching { trending("charts") }.getOrDefault(emptyList())
         }
 
         val pool = LinkedHashMap<String, Track>()

@@ -95,6 +95,7 @@ fun LocalEditorScreen(
             if (track.trimEndMs > track.trimStartMs) track.trimEndMs else 0L,
         )
     }
+    var cuts by remember(track.id) { mutableStateOf<List<Long>>(emptyList()) }
     val exporting by vm.exporting.collectAsState()
 
     val picker = rememberLauncherForActivityResult(
@@ -262,6 +263,7 @@ fun LocalEditorScreen(
                         durationMs = duration,
                         trimStartMs = trimStart,
                         trimEndMs = trimEnd,
+                        cutsMs = cuts,
                         positionMs = position,
                         onTrimStart = { value ->
                             trimStart = value.coerceIn(0L, (trimEnd - 1000L).coerceAtLeast(0L))
@@ -314,6 +316,17 @@ fun LocalEditorScreen(
                             },
                             modifier = Modifier.weight(1f),
                         )
+                        TextButton(
+                            onClick = {
+                                val cut = position.coerceIn(trimStart, trimEnd)
+                                if (cut > trimStart && cut < trimEnd) {
+                                    cuts = (cuts + cut).distinct().sorted()
+                                }
+                            },
+                            enabled = duration > 0 &&
+                                position > trimStart + 1000L &&
+                                position < trimEnd - 1000L,
+                        ) { Text("Флажок") }
                     }
                     Row(
                         Modifier.fillMaxWidth(),
@@ -321,6 +334,32 @@ fun LocalEditorScreen(
                     ) {
                         Text(fmt(position), style = MaterialTheme.typography.labelSmall)
                         Text(fmt(duration), style = MaterialTheme.typography.labelSmall)
+                    }
+                    if (cuts.isNotEmpty()) {
+                        Text(
+                            "Флажки делят трек на части при нарезке",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        cuts.forEachIndexed { index, cut ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "Флажок ${index + 1}: ${fmt(cut)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = { cuts = cuts.filterNot { it == cut } },
+                                ) {
+                                    Icon(
+                                        painterResource(R.drawable.ic_close),
+                                        contentDescription = "Убрать флажок",
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -353,14 +392,26 @@ fun LocalEditorScreen(
                     }
                     OutlinedButton(
                         onClick = {
-                            vm.createLocalCopy(
-                                track = track,
-                                title = title,
-                                artist = artist,
-                                artworkUri = cover,
-                                trimStartMs = trimStart,
-                                trimEndMs = trimEnd,
-                            )
+                            if (cuts.isEmpty()) {
+                                vm.createLocalCopy(
+                                    track = track,
+                                    title = title,
+                                    artist = artist,
+                                    artworkUri = cover,
+                                    trimStartMs = trimStart,
+                                    trimEndMs = trimEnd,
+                                )
+                            } else {
+                                vm.createLocalSlices(
+                                    track = track,
+                                    title = title,
+                                    artist = artist,
+                                    artworkUri = cover,
+                                    trimStartMs = trimStart,
+                                    trimEndMs = trimEnd,
+                                    cutsMs = cuts,
+                                )
+                            }
                             onClose()
                         },
                         enabled = !exporting,
@@ -371,7 +422,7 @@ fun LocalEditorScreen(
                             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                         } else {
                             Text(
-                                "Создать копию",
+                                if (cuts.isEmpty()) "Создать копию" else "Нарезать",
                                 maxLines = 1,
                                 softWrap = false,
                                 fontSize = 13.sp,
@@ -395,11 +446,13 @@ private fun WaveformTrim(
     durationMs: Long,
     trimStartMs: Long,
     trimEndMs: Long,
+    cutsMs: List<Long>,
     positionMs: Long,
     onTrimStart: (Long) -> Unit,
     onTrimEnd: (Long) -> Unit,
 ) {
     val accent = MaterialTheme.colorScheme.primary
+    val flag = MaterialTheme.colorScheme.error
     val muted = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
     val bg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
     val grid = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f)
@@ -492,6 +545,19 @@ private fun WaveformTrim(
         )
         drawCircle(accent, 5.dp.toPx(), Offset(px, h / 2f))
         drawCircle(accent, 5.dp.toPx(), Offset(ex, h / 2f))
+        if (durationMs > 0L) {
+            for (cut in cutsMs) {
+                if (cut < trimStartMs || cut > trimEndMs) continue
+                val x = (cut.toFloat() / durationMs).coerceIn(0f, 1f) * w
+                drawLine(
+                    color = flag,
+                    start = Offset(x, 0f),
+                    end = Offset(x, h),
+                    strokeWidth = 1.5.dp.toPx(),
+                )
+                drawCircle(flag, 3.5.dp.toPx(), Offset(x, 4.dp.toPx()))
+            }
+        }
         if (progress in startF..endF) {
             drawLine(
                 color = Color.White.copy(alpha = 0.9f),

@@ -7,6 +7,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -293,16 +294,30 @@ fun VolnaRoot(
                                     scope.launch { pagerState.scrollToPage(WATCH_PAGE) }
                                 },
                                 onShare = {
-                                    val url = vm.currentTrack()?.pageUrl
-                                    if (url.isNullOrBlank()) {
-                                        Toast.makeText(context, "Нечем поделиться", Toast.LENGTH_SHORT).show()
-                                    } else {
+                                    val track = vm.currentTrack()
+                                    val local = track?.localUri
+                                    if (!local.isNullOrBlank()) {
                                         runCatching {
+                                            val uri = Uri.parse(local)
                                             val send = Intent(Intent.ACTION_SEND).apply {
-                                                type = "text/plain"
-                                                putExtra(Intent.EXTRA_TEXT, url)
+                                                type = context.contentResolver.getType(uri) ?: "audio/*"
+                                                putExtra(Intent.EXTRA_STREAM, uri)
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                             }
                                             context.startActivity(Intent.createChooser(send, "Поделиться"))
+                                        }
+                                    } else {
+                                        val url = track?.pageUrl
+                                        if (url.isNullOrBlank()) {
+                                            Toast.makeText(context, "Нечем поделиться", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            runCatching {
+                                                val send = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "text/plain"
+                                                    putExtra(Intent.EXTRA_TEXT, url)
+                                                }
+                                                context.startActivity(Intent.createChooser(send, "Поделиться"))
+                                            }
                                         }
                                     }
                                 },

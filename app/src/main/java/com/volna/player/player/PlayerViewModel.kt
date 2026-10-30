@@ -118,8 +118,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     val exporting: StateFlow<Boolean> = _exporting.asStateFlow()
 
     val trendFolders: List<TrendFolder> = listOf(
-        TrendFolder("new", "Русские хиты", "то, что слушают"),
-        TrendFolder("hot", "Зарубежные", "то, что слушают"),
+        TrendFolder("charts", "Чарты", "русские хиты"),
+        TrendFolder("trending", "Тренды", "новое в музыке"),
+        TrendFolder("recommended", "Рекомендации", "по настроению"),
     )
 
     private val _trendTracks = MutableStateFlow<Map<String, List<Track>>>(emptyMap())
@@ -143,12 +144,21 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val _loadingWave = MutableStateFlow(false)
     val loadingWave: StateFlow<Boolean> = _loadingWave.asStateFlow()
 
+    private val _moodTracks = MutableStateFlow<Map<String, List<Track>>>(emptyMap())
+    val moodTracks: StateFlow<Map<String, List<Track>>> = _moodTracks.asStateFlow()
+
+    private val _moodLoading = MutableStateFlow<Set<String>>(emptySet())
+    val moodLoading: StateFlow<Set<String>> = _moodLoading.asStateFlow()
+
     /** Волна собрана из музыки на телефоне (нет сети или онлайн-подбор пуст). */
     private val _waveLocal = MutableStateFlow(false)
     val waveLocal: StateFlow<Boolean> = _waveLocal.asStateFlow()
 
     private val _disliked = MutableStateFlow<Set<String>>(emptySet())
     val disliked: StateFlow<Set<String>> = _disliked.asStateFlow()
+
+    private val _dislikedTracks = MutableStateFlow<List<Track>>(emptyList())
+    val dislikedTracks: StateFlow<List<Track>> = _dislikedTracks.asStateFlow()
 
     private val _downloadProgress = MutableStateFlow<Float?>(null)
     val downloadProgress: StateFlow<Float?> = _downloadProgress.asStateFlow()
@@ -298,6 +308,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         _playlists.value = store.playlists()
         _history.value = store.history()
         _disliked.value = store.disliked()
+        _dislikedTracks.value = store.syncDislikedTracks(_favorites.value + _history.value)
         _hiddenLocal.value = store.hiddenLocal()
         _downloaded.value = store.downloaded()
         _updateDismissed.value = appContext.getSharedPreferences("volna_update", android.content.Context.MODE_PRIVATE)
@@ -605,6 +616,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun search(query: String, serviceId: Int) {
         val q = query.trim()
         if (q.isEmpty()) return
+        if (OnlineRepository.linkFromInput(q) == null) {
+            runCatching { store.addSearch(q) }
+        }
 
         viewModelScope.launch {
             _searching.value = true
@@ -945,23 +959,31 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             _playlists.value = store.playlists()
             _history.value = store.history()
             _disliked.value = store.disliked()
+            _dislikedTracks.value = store.syncDislikedTracks(
+                _favorites.value + _history.value + _localTracks.value,
+            )
             _hiddenLocal.value = store.hiddenLocal()
             _downloaded.value = store.downloaded()
         }
     }
 
-    /** «Моя волна» - подбор под вкус (лайки, история, скипы, язык, артисты). */
+    /** «Моя волна» — подбор по избранному. */
     fun loadWave() {
         if (_loadingWave.value) return
         viewModelScope.launch {
             _loadingWave.value = true
             try {
-                val hits = _trendTracks.value["new"].orEmpty().ifEmpty {
-                    val t = runCatching { OnlineRepository.trending("new") }.getOrDefault(emptyList())
-                    if (t.isNotEmpty()) _trendTracks.value = _trendTracks.value + ("new" to t)
+                val taste = buildTaste(favoritesOnly = true)
+                if (taste.seeds.isEmpty() && taste.artists.isEmpty()) {
+                    _wave.value = emptyList()
+                    _waveLocal.value = false
+                    return@launch
+                }
+                val hits = _trendTracks.value["charts"].orEmpty().ifEmpty {
+                    val t = runCatching { OnlineRepository.trending("charts") }.getOrDefault(emptyList())
+                    if (t.isNotEmpty()) _trendTracks.value = _trendTracks.value + ("charts" to t)
                     t
                 }
-                val taste = buildTaste()
                 val online = runCatching { OnlineRepository.myWave(taste, hits) }.getOrDefault(emptyList())
                 if (online.isNotEmpty()) {
                     _wave.value = online
@@ -982,11 +1004,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun buildTaste(): OnlineRepository.MyWaveTaste {
+    private fun buildTaste(favoritesOnly: Boolean = false): OnlineRepository.MyWaveTaste {
         val favs = _favorites.value
         val hist = _history.value
         val stats = store.stats()
         val disliked = _disliked.value
+        val base = if (favoritesOnly) favs else favs + hist
 
         fun affinity(t: Track): Double {
             val sig = OnlineRepository.signature(t)
@@ -1000,14 +1023,14 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             return a
         }
 
-        val all = (favs + hist).distinctBy { OnlineRepository.signature(it) }
+        val all = base.distinctBy { OnlineRepository.signature(it) }
         val seeds = all
             .filter { OnlineRepository.signature(it) !in disliked }
             .sortedByDescending { affinity(it) }
             .take(8)
 
         val artistCount = HashMap<String, Int>()
-        for (t in favs + hist) {
+        for (t in base) {
             if (t.artist.isNotBlank() && OnlineRepository.signature(t) !in disliked) {
                 artistCount[t.artist] = (artistCount[t.artist] ?: 0) + 1
             }
@@ -1015,12 +1038,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val artists = artistCount.entries.sortedByDescending { it.value }.map { it.key }.take(8)
 
         val heard = (stats.keys + hist.map { OnlineRepository.signature(it) }).toSet()
-        val ruCount = (favs + hist).count { MusicFilter.isCyrillic(it.title + " " + it.artist) }
-        val preferRu = (favs + hist).isNotEmpty() && ruCount * 2 >= (favs + hist).size
+        val ruCount = base.count { MusicFilter.isCyrillic(it.title + " " + it.artist) }
+        val preferRu = base.isNotEmpty() && ruCount * 2 >= base.size
 
         val moodCount = HashMap<String, Int>()
         val soundCount = HashMap<String, Int>()
-        for (t in favs + hist) {
+        for (t in base) {
             for (m in MusicFilter.moods(t.title + " " + t.artist)) {
                 moodCount[m] = (moodCount[m] ?: 0) + 1
             }
@@ -1028,12 +1051,21 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 soundCount[s] = (soundCount[s] ?: 0) + 1
             }
         }
+        if (!favoritesOnly) {
+            val searchText = store.recentSearches().joinToString(" ")
+            for (m in MusicFilter.moods(searchText)) {
+                moodCount[m] = (moodCount[m] ?: 0) + 2
+            }
+            for (s in MusicFilter.soundTags(searchText)) {
+                soundCount[s] = (soundCount[s] ?: 0) + 2
+            }
+        }
         val moods = moodCount.entries.sortedByDescending { it.value }.map { it.key }.take(4).toSet()
         val sounds = soundCount.entries.sortedByDescending { it.value }.map { it.key }.take(3).toSet()
 
         val scriptCount = HashMap<String, Int>()
         val genreCount = HashMap<String, Int>()
-        for (t in favs + hist) {
+        for (t in base) {
             val text = t.title + " " + t.artist
             val script = MusicFilter.scriptOf(text)
             if (script != "other") scriptCount[script] = (scriptCount[script] ?: 0) + 1
@@ -1041,7 +1073,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 genreCount[genre] = (genreCount[genre] ?: 0) + 1
             }
         }
-        val scriptThreshold = maxOf(2, (favs + hist).size / 4)
+        if (!favoritesOnly) {
+            for (genre in MusicFilter.genreHints(store.recentSearches().joinToString(" "))) {
+                genreCount[genre] = (genreCount[genre] ?: 0) + 2
+            }
+        }
+        val scriptThreshold = maxOf(2, base.size / 4)
         val scripts = scriptCount.entries
             .filter { it.value >= scriptThreshold }
             .map { it.key }
@@ -1106,7 +1143,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         OnlineRepository.signature(track) in _disliked.value
 
     fun toggleDislike(track: Track) {
-        _disliked.value = store.toggleDislike(OnlineRepository.signature(track))
+        _disliked.value = store.toggleDislike(track)
+        _dislikedTracks.value = store.dislikedTracks()
     }
 
     /** Скачать текущий трек в память телефона (Музыка/Волна). */
@@ -1315,6 +1353,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                             ?.let { LocalLibrary.applyEdit(track, it) }
                             ?: track
                     }
+                if (_disliked.value.isNotEmpty()) {
+                    _dislikedTracks.value = store.syncDislikedTracks(
+                        _favorites.value + _history.value + _localTracks.value,
+                    )
+                }
             } catch (_: Exception) {
                 _localTracks.value = emptyList()
             } finally {
@@ -1404,6 +1447,73 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun createLocalSlices(
+        track: Track,
+        title: String,
+        artist: String,
+        artworkUri: String?,
+        trimStartMs: Long,
+        trimEndMs: Long,
+        cutsMs: List<Long>,
+    ) {
+        if (_exporting.value) return
+        viewModelScope.launch {
+            _exporting.value = true
+            try {
+                val start = trimStartMs.coerceAtLeast(0L)
+                val end = if (trimEndMs > start) trimEndMs else track.durationMs
+                val inside = cutsMs
+                    .filter { it > start && it < end }
+                    .distinct()
+                    .sorted()
+                val points = (listOf(start) + inside + end).distinct().sorted()
+                var created = 0
+                val total = points.lastIndex
+                for (i in 0 until total) {
+                    val a = points[i]
+                    val b = points[i + 1]
+                    if (b - a < 1000L) continue
+                    val partTitle = if (total > 1) {
+                        "${title.trim().ifBlank { track.title }} · ${i + 1}"
+                    } else {
+                        title.trim().ifBlank { track.title }
+                    }
+                    val uri = runCatching {
+                        TrimExporter.export(
+                            appContext, track, partTitle, artist,
+                            a, b,
+                        )
+                    }.getOrNull() ?: continue
+                    store.saveLocalEdit(
+                        uri,
+                        LocalEdit(
+                            title = partTitle,
+                            artist = artist.trim(),
+                            artworkUri = artworkUri,
+                            trimStartMs = 0L,
+                            trimEndMs = 0L,
+                        ),
+                    )
+                    created++
+                }
+                if (created > 0) {
+                    _toast.value = if (total > 1) {
+                        "Создано частей: $created"
+                    } else {
+                        "Копия создана"
+                    }
+                    loadLocal()
+                } else {
+                    _toast.value = "Не удалось нарезать"
+                }
+            } catch (e: Exception) {
+                _toast.value = "Не удалось нарезать: ${e.message ?: "ошибка"}"
+            } finally {
+                _exporting.value = false
+            }
+        }
+    }
+
     fun findArtist(title: String, onResult: (String?) -> Unit) {
         val query = title.trim()
         if (query.isBlank()) {
@@ -1421,6 +1531,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadTrend(id: String, force: Boolean = false) {
+        if (id == "recommended") return
         if (id in _trendLoading.value) return
         // Сначала показываем кэш (мгновенно), потом обновляем в фоне.
         val cached = store.loadTrend(id)
@@ -1440,6 +1551,22 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             } catch (_: Exception) {
             } finally {
                 _trendLoading.value = _trendLoading.value - id
+            }
+        }
+    }
+
+    /** Рекомендации по настроению: избранное, история, скипы, поиск, жанр и звук. */
+    fun loadMood(mood: String, force: Boolean = false) {
+        if (mood in _moodLoading.value) return
+        if (!force && _moodTracks.value[mood]?.isNotEmpty() == true) return
+        viewModelScope.launch {
+            _moodLoading.value = _moodLoading.value + mood
+            try {
+                val list = OnlineRepository.recommendMood(mood, buildTaste())
+                _moodTracks.value = _moodTracks.value + (mood to list)
+            } catch (_: Exception) {
+            } finally {
+                _moodLoading.value = _moodLoading.value - mood
             }
         }
     }

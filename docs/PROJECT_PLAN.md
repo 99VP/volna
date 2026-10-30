@@ -15,9 +15,9 @@
 
 ## Текущая версия и обновления
 
-- `versionName = 1.0.19`, `BUILD_ID = 119`, `versionCode = 10119`.
+- `versionName = 1.0.21`, `BUILD_ID = 121`, `versionCode = 10121`.
 - Настройки показывают `Версия 1.0`; диагностика — полную версию,
-  `1.0.19` и SHA-256 подписи.
+  `1.0.21` и SHA-256 подписи.
 - Проверка обновлений: `releases/latest` GitHub.
   Сравнивается `Build: N` из описания релиза с `BuildConfig.BUILD_ID`.
   Версия/тег нужны только людям.
@@ -90,7 +90,7 @@
 
 ## Выпуск
 
-Коротко: `tools/release.sh 1.0.19` (см. `docs/RELEASE.md`).
+Коротко: `tools/release.sh 1.0.21` (см. `docs/RELEASE.md`).
 Пуш — не выпуск. Релиз должен содержать APK, `SHA256SUMS.txt`, строки
 `Build: N` и `SHA-256 APK:` в описании.
 

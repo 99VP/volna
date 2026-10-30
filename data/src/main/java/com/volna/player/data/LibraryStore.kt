@@ -309,6 +309,31 @@ class LibraryStore(context: Context) {
         prefs.edit().remove(KEY_HIST).apply()
     }
 
+    // ---- Недавние поисковые запросы -------------------------------------
+
+    fun recentSearches(): List<String> {
+        val raw = prefs.getString(KEY_SEARCHES, null) ?: return emptyList()
+        return try {
+            val array = JSONArray(raw)
+            (0 until array.length()).mapNotNull { i ->
+                array.optString(i).takeIf { it.isNotBlank() }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun addSearch(query: String) {
+        val q = query.trim()
+        if (q.isBlank()) return
+        val list = recentSearches().toMutableList()
+        list.removeAll { it.equals(q, ignoreCase = true) }
+        list.add(0, q)
+        prefs.edit()
+            .putString(KEY_SEARCHES, JSONArray(list.take(30)).toString())
+            .apply()
+    }
+
     // ---- Очередь видео для «Просмотра» --------------------------------
 
     fun videoQueue(): List<Track> = parseTracks(prefs.getString(KEY_VIDEO_QUEUE, null))
@@ -321,11 +346,44 @@ class LibraryStore(context: Context) {
 
     fun disliked(): Set<String> = prefs.getStringSet("disliked", emptySet()) ?: emptySet()
 
-    fun toggleDislike(sig: String): Set<String> {
+    fun dislikedTracks(): List<Track> =
+        parseTracks(prefs.getString(KEY_DISLIKED_TRACKS, null))
+
+    fun toggleDislike(track: Track): Set<String> {
+        val sig = MusicFilter.signature(track.title, track.artist)
         val set = disliked().toMutableSet()
-        if (!set.add(sig)) set.remove(sig)
-        prefs.edit().putStringSet("disliked", set).apply()
+        val list = dislikedTracks().toMutableList()
+        if (!set.add(sig)) {
+            set.remove(sig)
+            list.removeAll { MusicFilter.signature(it.title, it.artist) == sig }
+        } else {
+            list.removeAll { MusicFilter.signature(it.title, it.artist) == sig }
+            list.add(0, track)
+        }
+        prefs.edit()
+            .putStringSet("disliked", set)
+            .putString(KEY_DISLIKED_TRACKS, tracksToJson(list).toString())
+            .apply()
         return set
+    }
+
+    /** Добирает старые дизлайки из истории/избранного, когда метаданных ещё не было. */
+    fun syncDislikedTracks(candidates: List<Track>): List<Track> {
+        val set = disliked()
+        if (set.isEmpty()) return emptyList()
+        val list = dislikedTracks().toMutableList()
+        val known = list.map { MusicFilter.signature(it.title, it.artist) }.toMutableSet()
+        val missing = set - known
+        if (missing.isEmpty()) return list
+        for (track in candidates) {
+            val sig = MusicFilter.signature(track.title, track.artist)
+            if (sig in missing && known.add(sig)) list.add(track)
+            if (missing.all { it in known }) break
+        }
+        prefs.edit()
+            .putString(KEY_DISLIKED_TRACKS, tracksToJson(list).toString())
+            .apply()
+        return list
     }
 
     /**
@@ -451,11 +509,13 @@ class LibraryStore(context: Context) {
         private const val KEY_FAV = "favorites"
         private const val KEY_PL = "playlists"
         private const val KEY_HIST = "history"
+        private const val KEY_SEARCHES = "recent_searches"
         private const val KEY_VIDEO_QUEUE = "video_queue"
         private const val KEY_TRANS = "local_transitions"
         private const val KEY_HIDDEN_LOCAL = "hidden_local"
         private const val KEY_LOCAL_EDITS = "local_edits"
         private const val KEY_DOWNLOADED = "downloaded"
+        private const val KEY_DISLIKED_TRACKS = "disliked_tracks"
 
         fun sameTrack(a: Track, b: Track): Boolean =
             if (a.isLocal || b.isLocal) {

@@ -407,8 +407,10 @@ private fun HiddenTrackRow(track: Track, onRestore: () -> Unit) {
 private fun MusicTab(vm: PlayerViewModel) {
     val favorites by vm.favorites.collectAsState()
     val history by vm.history.collectAsState()
+    val dislikedTracks by vm.dislikedTracks.collectAsState()
     var favExpanded by remember { mutableStateOf(false) }
     var histExpanded by remember { mutableStateOf(false) }
+    var dislikedExpanded by remember { mutableStateOf(false) }
 
     LazyColumn(Modifier.fillMaxSize()) {
         item {
@@ -498,6 +500,50 @@ private fun MusicTab(vm: PlayerViewModel) {
                             SimpleTrackRow(
                                 track = track,
                                 onClick = { vm.playTracks(hist, i + 3) },
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Spacer(Modifier.height(12.dp))
+            SectionHeader(
+                title = "Дизлайкнутые · ${dislikedTracks.size}",
+                onPlay = null,
+                expanded = dislikedExpanded,
+                onExpand = if (dislikedTracks.size > 3) {
+                    { dislikedExpanded = !dislikedExpanded }
+                } else {
+                    null
+                },
+            )
+        }
+        if (dislikedTracks.isEmpty()) {
+            item { EmptyHint("Пока нет дизлайков") }
+        } else {
+            itemsIndexed(dislikedTracks.take(3)) { index, track ->
+                SimpleTrackRow(
+                    track = track,
+                    onClick = { vm.playTracks(dislikedTracks, index) },
+                    onRemove = { vm.toggleDislike(track) },
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+            }
+            if (dislikedTracks.size > 3) {
+                item {
+                    CurtainReveal(
+                        expanded = dislikedExpanded,
+                        count = dislikedTracks.size - 3,
+                    ) { i ->
+                        val track = dislikedTracks[i + 3]
+                        Column {
+                            SimpleTrackRow(
+                                track = track,
+                                onClick = { vm.playTracks(dislikedTracks, i + 3) },
+                                onRemove = { vm.toggleDislike(track) },
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
                         }
