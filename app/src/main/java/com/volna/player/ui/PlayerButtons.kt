@@ -331,21 +331,22 @@ fun AnimatedShuffleButton(
             val left = 6.dp.toPx()
             val right = size.width - 6.dp.toPx()
             val mid = size.height / 2f
-            val row = 4.2.dp.toPx()
-            val topRow = mid - row
-            val bottomRow = mid + row
+            // В покое стрелки раздвинуты; при включении сходятся к центру.
+            // В конце пересечение ровно по центру, левая и правая части равны.
+            val restRow = 5.5.dp.toPx()
+            val crossRow = 3.5.dp.toPx()
+            val startOffset = restRow + (crossRow - restRow) * cross
+            val upperEnd = -restRow + (restRow + crossRow) * cross
+            val lowerEnd = restRow - (restRow + crossRow) * cross
 
-            // Начала стрелок закреплены. Верхний наконечник опускается
-            // ровно на место нижнего начала, нижний — на место верхнего:
-            // пересечение получается по центру, слева и справа равные части.
             drawDirectedArrow(
-                start = Offset(left, topRow),
-                end = Offset(right, topRow + (bottomRow - topRow) * cross),
+                start = Offset(left, mid - startOffset),
+                end = Offset(right, mid + upperEnd),
                 color = color,
             )
             drawDirectedArrow(
-                start = Offset(left, bottomRow),
-                end = Offset(right, bottomRow + (topRow - bottomRow) * cross),
+                start = Offset(left, mid + startOffset),
+                end = Offset(right, mid + lowerEnd),
                 color = color,
             )
         }
@@ -363,13 +364,13 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawDirectedArrow(
     if (len < 1f) return
     val ux = dx / len
     val uy = dy / len
-    val head = 5.8.dp.toPx()
+    val head = 4.8.dp.toPx()
     val base = Offset(end.x - ux * head, end.y - uy * head)
     drawLine(
         color = color,
         start = start,
         end = base,
-        strokeWidth = 2.6.dp.toPx(),
+        strokeWidth = 2.2.dp.toPx(),
         cap = StrokeCap.Round,
     )
     val px = -uy * head * 0.55f
