@@ -62,16 +62,9 @@ object SettingsStore {
     private val _bypassStrategy = MutableStateFlow(-1)
     val bypassStrategy: StateFlow<Int> = _bypassStrategy.asStateFlow()
 
-    /** Внешний SOCKS5/HTTP-прокси, например локальный порт VLESS-клиента. */
+    /** Внешний SOCKS5/HTTP-прокси. */
     private val _proxy = MutableStateFlow("")
     val proxy: StateFlow<String> = _proxy.asStateFlow()
-
-    /** Ссылка vless:// для встроенного Xray (содержит ключ!). */
-    private val _xrayLink = MutableStateFlow("")
-    val xrayLink: StateFlow<String> = _xrayLink.asStateFlow()
-
-    private val _xrayEnabled = MutableStateFlow(false)
-    val xrayEnabled: StateFlow<Boolean> = _xrayEnabled.asStateFlow()
 
     fun init(context: Context) {
         if (prefs != null) return
@@ -93,8 +86,13 @@ object SettingsStore {
         _bypass.value = p.getBoolean("bypass", true)
         _bypassStrategy.value = p.getInt("bypassStrategy", -1)
         _proxy.value = p.getString("proxy", "").orEmpty()
-        _xrayLink.value = p.getString("xrayLink", "").orEmpty()
-        _xrayEnabled.value = p.getBoolean("xrayEnabled", false)
+        if (p.contains("xrayLink") || p.contains("xrayEnabled")) {
+            p.edit().remove("xrayLink").remove("xrayEnabled").apply()
+        }
+        if (_proxy.value == "127.0.0.1:2080") {
+            _proxy.value = ""
+            p.edit().putString("proxy", "").apply()
+        }
     }
 
     fun setTheme(id: String) {
@@ -171,15 +169,6 @@ object SettingsStore {
     fun setProxy(value: String) {
         _proxy.value = value
         prefs?.edit()?.putString("proxy", value)?.apply()
-    }
-
-    fun setXray(link: String, enabled: Boolean) {
-        _xrayLink.value = link
-        _xrayEnabled.value = enabled
-        prefs?.edit()
-            ?.putString("xrayLink", link)
-            ?.putBoolean("xrayEnabled", enabled)
-            ?.apply()
     }
 
 }

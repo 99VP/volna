@@ -7,7 +7,7 @@
 
 - «Волна» — Android-медиаплеер: музыка, видео, локальные файлы.
 - Kotlin 2.0.21, Jetpack Compose/Material3, Media3/ExoPlayer 1.5.1,
-  NewPipeExtractor, OkHttp, C++/NDK 27 для ByeDPI и Xray.
+  NewPipeExtractor, OkHttp, C++/NDK 27 для ByeDPI.
 - `minSdk = 29`, `targetSdk = 36`, `compileSdk = 36`.
 - Распространение: прямой APK и GitHub Releases (`99VP/volna`).
   Google Play и RuStore не настроены.
@@ -15,9 +15,9 @@
 
 ## Текущая версия и обновления
 
-- `versionName = 1.0.35`, `BUILD_ID = 135`, `versionCode = 10135`.
+- `versionName = 1.0.36`, `BUILD_ID = 136`, `versionCode = 10136`.
 - Настройки показывают `Версия 1.0`; диагностика — полную версию,
-  `1.0.35` и SHA-256 подписи.
+  `1.0.36` и SHA-256 подписи.
 - Проверка обновлений: `releases/latest` GitHub.
   Сравнивается `Build: N` из описания релиза с `BuildConfig.BUILD_ID`.
   Версия/тег нужны только людям.
@@ -90,14 +90,10 @@
   `BIND_VPN_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`.
 - `REQUEST_INSTALL_PACKAGES` нужен только для самообновления. Удалять
   только по явному решению пользователя (или делать store-flavor).
-- Xray: `app/src/main/jniLibs/arm64-v8a/libxray.so`, запускается из
-  `nativeLibraryDir` через `ProcessBuilder`; `extractNativeLibs=true`
-  обязателен. `setExecutable(true)` — единственный chmod.
 - ByeDPI: JNI-библиотека `libvolna_byedpi.so`, собирается CMake,
   грузится через `System.loadLibrary`. Это локальный SOCKS5-прокси,
   не Android VPN.
 - Нет динамической загрузки DEX и `System.load` из сети.
-- Подписка Xray скачивает только конфиг, не код.
 - Релиз подписывается только `signingConfigs.release`; без
   `keystore.properties` release-сборка падает.
 - R8 включён; `-renamesourcefileattribute` убран, чтобы стектрейсы

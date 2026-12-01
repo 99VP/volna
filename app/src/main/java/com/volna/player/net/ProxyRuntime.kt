@@ -151,11 +151,10 @@ object ProxyRuntime {
         override fun select(uri: URI): List<Proxy> {
             val host = uri.host.orEmpty()
             if (!matches(host, domains)) return listOf(Proxy.NO_PROXY)
-            // Внешний прокси (например, локальный SOCKS VLESS-клиента) важнее
-            // ByeDPI и работает даже при включённом системном VPN.
+            // Внешний прокси важнее ByeDPI и работает даже при системном VPN.
             if (SettingsStore.bypass.value) {
                 val ext = externalProxy()
-                if (ext != null && !isStaleXrayProxy(ext)) return listOf(ext)
+                if (ext != null) return listOf(ext)
             }
             if (!ready) return listOf(Proxy.NO_PROXY)
             return if (useRelay) {
@@ -313,7 +312,7 @@ object ProxyRuntime {
             }
         }
 
-        val external = externalProxy()?.takeUnless { isStaleXrayProxy(it) }
+        val external = externalProxy()
         if (external != null) {
             _state.value = BypassState.STARTING
             ready = false
@@ -323,7 +322,7 @@ object ProxyRuntime {
             if (address != null &&
                 (address.hostString == "127.0.0.1" || address.hostString == "localhost")
             ) {
-                // Встроенный Xray поднимает SOCKS не мгновенно — подождём.
+                // Локальный прокси может подниматься не мгновенно.
                 val deadline = System.currentTimeMillis() + 10_000L
                 while (System.currentTimeMillis() < deadline && !portOpen(address.port)) {
                     Thread.sleep(200L)
@@ -690,15 +689,6 @@ object ProxyRuntime {
         }
     }
 
-    /** Прокси 127.0.0.1:2080 от выключенного/упавшего Xray не должен мешать ByeDPI. */
-    private fun isStaleXrayProxy(proxy: Proxy): Boolean {
-        val address = proxy.address() as? InetSocketAddress ?: return false
-        if (address.port != XrayConfig.SOCKS_PORT) return false
-        if (address.hostString != "127.0.0.1" && address.hostString != "localhost") return false
-        return XrayCore.state.value == XrayCore.State.IDLE ||
-            XrayCore.state.value == XrayCore.State.FAILED
-    }
-
     private fun portOpen(port: Int): Boolean = runCatching {
         Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 300) }
         true
@@ -804,7 +794,7 @@ object ProxyRuntime {
     /** Прокси для скачивания: работает и тогда, когда проверка ещё не выставила READY. */
     fun downloadProxy(): Proxy? {
         if (!SettingsStore.bypass.value) return null
-        val external = externalProxy()?.takeUnless { isStaleXrayProxy(it) }
+        val external = externalProxy()
         if (external != null) return external
         val relay = useRelay
         val port = (if (relay) httpProxy?.port else proxy.port) ?: 0
@@ -819,7 +809,7 @@ object ProxyRuntime {
     fun currentProxy(): Proxy? {
         if (!SettingsStore.bypass.value) return null
         val external = externalProxy()
-        if (external != null && !isStaleXrayProxy(external)) return external
+        if (external != null) return external
         if (!ready) return null
         return if (useRelay) {
             val relay = httpProxy?.port ?: 0

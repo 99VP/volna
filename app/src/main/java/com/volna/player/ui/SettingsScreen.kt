@@ -132,7 +132,6 @@ import com.volna.player.data.SettingsStore
 import com.volna.player.data.Track
 import com.volna.player.net.BypassState
 import com.volna.player.net.ProxyRuntime
-import com.volna.player.net.XrayCore
 import com.volna.player.player.PlayerViewModel
 import com.volna.player.player.QueueEntry
 import com.volna.player.player.TrendFolder
@@ -160,12 +159,6 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
     val godMode by SettingsStore.godMode.collectAsState()
     val bypass by SettingsStore.bypass.collectAsState()
     val externalProxy by SettingsStore.proxy.collectAsState()
-    val xrayLink by SettingsStore.xrayLink.collectAsState()
-    val xrayEnabled by SettingsStore.xrayEnabled.collectAsState()
-    val xrayState by XrayCore.state.collectAsState()
-    val xrayDetail by XrayCore.detail.collectAsState()
-    val xrayLog by XrayCore.log.collectAsState()
-    var xrayInput by remember(xrayLink) { mutableStateOf(xrayLink) }
     val bypassState by ProxyRuntime.state.collectAsState()
     val updateInfo by vm.updateInfo.collectAsState()
     val updateProgress by vm.updateProgress.collectAsState()
@@ -311,7 +304,7 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
                     }
                     ExpandableSection(
                         title = "Сеть",
-                        summary = "Прокси и VLESS",
+                        summary = "Прокси",
                     ) {
                         OutlinedTextField(
                             value = externalProxy,
@@ -320,110 +313,12 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
                             placeholder = { Text("host:port") },
                             singleLine = true,
                         )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                "SOCKS5 или HTTP",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(onClick = { XrayCore.stop(context) }) {
-                                Text("Обход без VPN")
-                            }
-                        }
-
                         Text(
-                            "VLESS",
-                            style = MaterialTheme.typography.titleSmall,
-                            modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
+                            "SOCKS5 или HTTP",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 6.dp),
                         )
-                        if (!XrayCore.isSupported) {
-                            Text(
-                                "Встроенный Xray работает только на 64-битных ARM-устройствах.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        } else {
-                            OutlinedTextField(
-                                value = xrayInput,
-                                onValueChange = { xrayInput = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                placeholder = { Text("Ссылка или подписка") },
-                                maxLines = 3,
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Button(
-                                    onClick = {
-                                        val link = xrayInput.trim()
-                                        SettingsStore.setXray(link, true)
-                                        XrayCore.start(context, link)
-                                    },
-                                    enabled = xrayInput.trim().let {
-                                        it.startsWith("vless://") ||
-                                            it.startsWith("vpn://") ||
-                                            it.startsWith("http://") ||
-                                            it.startsWith("https://")
-                                    },
-                                ) { Text("Подключить") }
-                                TextButton(onClick = {
-                                    val cm = context.getSystemService(
-                                        android.content.ClipboardManager::class.java,
-                                    )
-                                    val pasted = cm?.primaryClip?.getItemAt(0)
-                                        ?.coerceToText(context)?.toString().orEmpty()
-                                    if (pasted.startsWith("vless://")) xrayInput = pasted.trim()
-                                }) { Text("Вставить") }
-                                TextButton(onClick = { XrayCore.stop(context) }) { Text("Отключить") }
-                            }
-                            Text(
-                                when (xrayState) {
-                                    XrayCore.State.RUNNING -> "VLESS: работает"
-                                    XrayCore.State.STARTING -> "VLESS: запуск…"
-                                    XrayCore.State.FAILED -> "VLESS: ошибка"
-                                    XrayCore.State.IDLE -> "VLESS: выключен"
-                                } + if (xrayEnabled && xrayState == XrayCore.State.IDLE) {
-                                    " (автозапуск включён)"
-                                } else {
-                                    ""
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (xrayState == XrayCore.State.RUNNING) {
-                                    MaterialTheme.colorScheme.primary
-                                } else if (xrayState == XrayCore.State.FAILED) {
-                                    MaterialTheme.colorScheme.error
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                            if (xrayDetail.isNotBlank()) {
-                                Text(
-                                    xrayDetail,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            val visibleLog = xrayLog.takeLast(5)
-                            if (visibleLog.isNotEmpty()) {
-                                Column(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .background(
-                                            MaterialTheme.colorScheme.surfaceVariant,
-                                            RoundedCornerShape(8.dp),
-                                        )
-                                        .padding(8.dp),
-                                ) {
-                                    visibleLog.forEach { line ->
-                                        Text(
-                                            line,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                            }
-                        }
                     }
 
                     SectionTitle("Размер обложки")

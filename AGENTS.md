@@ -39,11 +39,11 @@ APK: `app/build/outputs/apk/release/app-release.apk`.
 ## План проекта и передача контекста
 - `docs/PROJECT_PLAN.md` — состояние, решения, что нельзя ломать.
 - `docs/RELEASE.md` — как выпускать: `Build: N`, SHA, GitHub Release.
-- `docs/SECURITY.md` — разрешения, exec/load, Xray/ByeDPI, Play Protect,
+- `docs/SECURITY.md` — разрешения, exec/load, ByeDPI, Play Protect,
   текст для апелляции.
 - Кратко: поиск разбирает исполнителя/название и не склеивает варианты;
   обновления только через GitHub Release; `REQUEST_INSTALL_PACKAGES` нужен
-  для самообновления; Xray/ByeDPI — локальные прокси, не VpnService.
+  для самообновления; ByeDPI — локальный прокси, не VpnService.
 
 
 ## Стиль

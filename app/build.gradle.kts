@@ -85,9 +85,6 @@ android {
         buildConfig = true
     }
 
-    // libxray.so — это исполняемый файл Xray, а не библиотека.
-    // Legacy packaging распаковывает его в nativeLibraryDir, откуда его
-    // можно запустить отдельным процессом.
     packaging {
         // DEX в APK сжимается: минус ~13 МБ при скачивании.
         dex {

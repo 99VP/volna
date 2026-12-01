@@ -104,7 +104,7 @@ object BypassStrategies {
         Strategy("zaprett default", listOf("-o2", "--auto=t,r,s", "-d2")),
         // Маскировка: DPI видит поддельный ClientHello с разрешённым доменом,
         // настоящий запрос уходит разрезанным. Ближайший локальный аналог
-        // подмены SNI/domain fronting (для настоящего VLESS нужен сервер).
+        // подмены SNI/domain fronting.
         Strategy(
             "mask SNI rotate",
             listOf(

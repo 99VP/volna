@@ -10,9 +10,7 @@ import com.volna.player.data.GameStore
 import com.volna.player.data.SettingsStore
 import com.volna.player.data.VolnaDownloader
 import com.volna.player.net.ProxyRuntime
-import com.volna.player.net.XrayConfig
 import com.volna.player.update.UpdateDownloadManager
-import com.volna.player.net.XrayCore
 import com.volna.player.util.DoH
 import okhttp3.Cache
 import okhttp3.OkHttpClient
@@ -42,18 +40,8 @@ class VolnaApp : Application(), ImageLoaderFactory {
         SettingsStore.init(this)
         GameStore.init(this)
         GameSave.init(this)
-        // Если Xray выключен, не оставляем его SOCKS-порт в настройках:
-        // иначе обход DPI будет ждать несуществующий прокси.
-        val xrayProxy = "127.0.0.1:${XrayConfig.SOCKS_PORT}"
-        if (!SettingsStore.xrayEnabled.value && SettingsStore.proxy.value == xrayProxy) {
-            SettingsStore.setProxy("")
-        }
         // Старые APK обновлений больше не занимают место.
         runCatching { UpdateDownloadManager.cleanupOld(this) }
-        // Встроенный VLESS/Xray, если пользователь его включил.
-        if (SettingsStore.xrayEnabled.value && SettingsStore.xrayLink.value.isNotBlank()) {
-            XrayCore.start(this, SettingsStore.xrayLink.value)
-        }
         // Локальный обход DPI для YouTube/SoundCloud (по умолчанию включён).
         ProxyRuntime.init(this)
         // Пока пользователь открывает приложение, прогреваем DNS для первых запросов.

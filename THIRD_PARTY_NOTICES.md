@@ -39,15 +39,6 @@ following open-source components:
 - Ready-made ByeDPI strategies for Russian networks (including a YouTube/MTS
   variant) are adapted from this public repository.
 
-## Xray-core
-
-- Project: https://github.com/XTLS/Xray-core
-- License: Mozilla Public License 2.0
-- Binary: `app/src/main/jniLibs/arm64-v8a/libxray.so` (official Android arm64 build)
-- Used as an optional local VLESS/Reality client. It runs as a separate process
-  and exposes a local SOCKS5 listener; no traffic goes anywhere except the
-  user's own VLESS server.
-
 ## Other libraries
 
 Jetpack Compose, Media3/ExoPlayer, OkHttp, Coil, Kotlin coroutines and AndroidX
