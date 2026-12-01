@@ -4,6 +4,7 @@ package com.volna.player.ui
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
@@ -72,6 +73,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
@@ -93,9 +96,10 @@ import com.volna.player.net.ProxyRuntime
 import com.volna.player.player.PlayerViewModel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.abs
 
-private val PAGE_TITLES = listOf("Файлы", "Волна", "Плеер", "Подбор", "Просмотр")
-private val FILES_PAGE = PAGE_TITLES.indexOf("Файлы")
+private val PAGE_TITLES = listOf("Музыка", "Волна", "Плеер", "Подбор", "Просмотр")
+private val FILES_PAGE = PAGE_TITLES.indexOf("Музыка")
 private val WAVE_PAGE = PAGE_TITLES.indexOf("Волна")
 private val PLAYER_PAGE = PAGE_TITLES.indexOf("Плеер")
 private val TRENDS_PAGE = PAGE_TITLES.indexOf("Подбор")
@@ -119,6 +123,8 @@ fun VolnaRoot(
     var showSearch by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var playlistDetail by remember { mutableStateOf<String?>(null) }
+    var podborFeed by remember { mutableStateOf<String?>(null) }
+    var podborMood by remember { mutableStateOf<String?>(null) }
     var confirmWatch by remember { mutableStateOf<WatchLink?>(null) }
     var watchFullscreenMode by remember { mutableStateOf(WatchFullscreenMode.NORMAL) }
     val watchFullscreen = watchFullscreenMode != WatchFullscreenMode.NORMAL
@@ -131,9 +137,25 @@ fun VolnaRoot(
     val scope = rememberCoroutineScope()
     val activity = context as? Activity
 
+    fun goToPage(page: Int) {
+        scope.launch {
+            if (abs(page - pagerState.currentPage) <= 1) {
+                pagerState.animateScrollToPage(
+                    page = page,
+                    animationSpec = tween(
+                        durationMillis = 300,
+                        easing = FastOutSlowInEasing,
+                    ),
+                )
+            } else {
+                pagerState.scrollToPage(page)
+            }
+        }
+    }
+
     fun closeSettings() {
         showSettings = false
-        scope.launch { pagerState.scrollToPage(PLAYER_PAGE) }
+        goToPage(PLAYER_PAGE)
     }
 
     LaunchedEffect(watchFullscreenMode) {
@@ -167,13 +189,18 @@ fun VolnaRoot(
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                vm.reloadLibrary()
-                // Проверяем VPN и заново поднимаем локальный обход, если нужно.
-                ProxyRuntime.refresh(context)
-                vm.refreshUpdateDownloadState()
-                vm.retryPendingInstall()
-                vm.checkForUpdates()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    vm.reloadLibrary()
+                    // Проверяем VPN и заново поднимаем локальный обход, если нужно.
+                    ProxyRuntime.refresh(context)
+                    vm.refreshUpdateDownloadState()
+                    vm.retryPendingInstall()
+                    vm.restorePlaybackIfEmpty()
+                    vm.checkForUpdates()
+                }
+                Lifecycle.Event.ON_STOP -> vm.savePlaybackState()
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -195,14 +222,19 @@ fun VolnaRoot(
 
     BackHandler(
         enabled = showSearch || showSettings || watchFullscreen ||
+            podborFeed != null || podborMood != null ||
             pagerState.currentPage == WATCH_PAGE,
     ) {
         when {
             showSearch -> showSearch = false
             showSettings -> closeSettings()
             watchFullscreen -> watchFullscreenMode = WatchFullscreenMode.NORMAL
-            pagerState.currentPage == WATCH_PAGE ->
-                scope.launch { pagerState.scrollToPage(PLAYER_PAGE) }
+            pagerState.currentPage == TRENDS_PAGE &&
+                (podborFeed != null || podborMood != null) -> {
+                podborFeed = null
+                podborMood = null
+            }
+            pagerState.currentPage == WATCH_PAGE -> goToPage(PLAYER_PAGE)
         }
     }
 
@@ -259,15 +291,11 @@ fun VolnaRoot(
                             Column {
                                 MiniPlayer(
                                     vm = vm,
-                                    onExpand = {
-                                        scope.launch { pagerState.scrollToPage(PLAYER_PAGE) }
-                                    },
+                                    onExpand = { goToPage(PLAYER_PAGE) },
                                 )
                                 VolnaBottomBar(
                                     page = pagerState.currentPage,
-                                    onSelect = { page ->
-                                        scope.launch { pagerState.scrollToPage(page) }
-                                    },
+                                    onSelect = { page -> goToPage(page) },
                                     onSettings = { showSettings = true },
                                 )
                             }
@@ -276,39 +304,60 @@ fun VolnaRoot(
                 ) { padding ->
                     Column(Modifier.padding(padding).fillMaxSize()) {
                         if (!watchFullscreen && playlistDetail == null) {
-                            val pageTitle = when (pagerState.currentPage) {
-                                FILES_PAGE -> "Файлы"
-                                WAVE_PAGE -> "Волна"
-                                PLAYER_PAGE -> "Плеер"
-                                TRENDS_PAGE -> "Подбор"
-                                WATCH_PAGE -> "Просмотр"
+                            val podborCard = podborMoodCard(podborMood)
+                                ?: podborFeedCard(podborFeed)
+                            val podborTitle = podborCard?.title
+                            val pageTitle = when {
+                                pagerState.currentPage == TRENDS_PAGE && podborTitle != null ->
+                                    podborTitle
+                                pagerState.currentPage == FILES_PAGE -> "Музыка"
+                                pagerState.currentPage == WAVE_PAGE -> "Волна"
+                                pagerState.currentPage == PLAYER_PAGE -> "Плеер"
+                                pagerState.currentPage == TRENDS_PAGE -> "Подбор"
+                                pagerState.currentPage == WATCH_PAGE -> "Просмотр"
                                 else -> "Волна"
                             }
                             Header(
                                 title = pageTitle,
-                                icon = when (pagerState.currentPage) {
-                                    FILES_PAGE -> R.drawable.ic_library
-                                    WAVE_PAGE -> R.drawable.ic_wave
-                                    PLAYER_PAGE -> R.drawable.ic_play
-                                    TRENDS_PAGE -> R.drawable.ic_trending
-                                    else -> R.drawable.ic_watch
+                                icon = when {
+                                    pagerState.currentPage == TRENDS_PAGE &&
+                                        podborCard != null -> podborCard.icon
+                                    pagerState.currentPage == PLAYER_PAGE -> R.drawable.ic_play
+                                    else -> null
                                 },
                                 showBack = pagerState.currentPage != PLAYER_PAGE,
-                                onBack = { scope.launch { pagerState.scrollToPage(PLAYER_PAGE) } },
+                                onBack = {
+                                    if (pagerState.currentPage == TRENDS_PAGE &&
+                                        (podborFeed != null || podborMood != null)
+                                    ) {
+                                        podborFeed = null
+                                        podborMood = null
+                                    } else {
+                                        goToPage(PLAYER_PAGE)
+                                    }
+                                },
                                 onSearch = { showSearch = true },
                                 onWatch = {
                                     showSearch = false
-                                    scope.launch { pagerState.scrollToPage(WATCH_PAGE) }
+                                    goToPage(WATCH_PAGE)
                                 },
                                 onShare = {
                                     val track = vm.currentTrack()
-                                    val local = track?.localUri
+                                    val local = vm.shareLocalUri(track)
                                     if (!local.isNullOrBlank()) {
                                         runCatching {
                                             val uri = Uri.parse(local)
+                                            val mime = context.contentResolver.getType(uri)
+                                                ?.takeIf { it.startsWith("audio/") }
+                                                ?: "audio/*"
                                             val send = Intent(Intent.ACTION_SEND).apply {
-                                                type = context.contentResolver.getType(uri) ?: "audio/*"
+                                                type = mime
                                                 putExtra(Intent.EXTRA_STREAM, uri)
+                                                putExtra(
+                                                    Intent.EXTRA_TITLE,
+                                                    track?.title.orEmpty(),
+                                                )
+                                                clipData = ClipData.newRawUri(track?.title.orEmpty(), uri)
                                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                             }
                                             context.startActivity(Intent.createChooser(send, "Поделиться"))
@@ -344,7 +393,8 @@ fun VolnaRoot(
                         HorizontalPager(
                             state = pagerState,
                             modifier = Modifier.fillMaxSize(),
-                            userScrollEnabled = playlistDetail == null,
+                            userScrollEnabled = playlistDetail == null &&
+                                pagerState.currentPage != FILES_PAGE,
                         ) { page ->
                             when (page) {
                                 FILES_PAGE -> FilesScreen(
@@ -357,12 +407,28 @@ fun VolnaRoot(
                                     onWatch = {
                                         showSearch = false
                                         playlistDetail = null
-                                        scope.launch { pagerState.scrollToPage(WATCH_PAGE) }
+                                        goToPage(WATCH_PAGE)
+                                    },
+                                    onOpenWave = {
+                                        playlistDetail = null
+                                        goToPage(WAVE_PAGE)
                                     },
                                 )
                                 WAVE_PAGE -> WaveScreen(vm)
                                 PLAYER_PAGE -> PlayerScreen(vm)
-                                TRENDS_PAGE -> TrendingScreen(vm)
+                                TRENDS_PAGE -> TrendingScreen(
+                                    vm = vm,
+                                    feedId = podborFeed,
+                                    moodId = podborMood,
+                                    onOpenFeed = { id ->
+                                        podborMood = null
+                                        podborFeed = id
+                                    },
+                                    onOpenMood = { id ->
+                                        podborFeed = null
+                                        podborMood = id
+                                    },
+                                )
                                 WATCH_PAGE -> WatchScreen(
                                     vm = vm,
                                     fullscreenMode = watchFullscreenMode,
@@ -370,7 +436,7 @@ fun VolnaRoot(
                                         if (watchFullscreen) {
                                             watchFullscreenMode = WatchFullscreenMode.NORMAL
                                         } else {
-                                            scope.launch { pagerState.scrollToPage(PLAYER_PAGE) }
+                                            goToPage(PLAYER_PAGE)
                                         }
                                     },
                                     onFullscreenMode = { watchFullscreenMode = it },
@@ -378,11 +444,10 @@ fun VolnaRoot(
                             }
                         }
                         if (!watchFullscreen && playlistDetail == null &&
-                            pagerState.currentPage != PLAYER_PAGE
+                            pagerState.currentPage != PLAYER_PAGE &&
+                            pagerState.currentPage != FILES_PAGE
                         ) {
-                            val toPlayer: () -> Unit = {
-                                scope.launch { pagerState.scrollToPage(PLAYER_PAGE) }
-                            }
+                            val toPlayer: () -> Unit = { goToPage(PLAYER_PAGE) }
                             EdgeSwipeToPlayer(leftEdge = true, onSwipe = toPlayer)
                             EdgeSwipeToPlayer(leftEdge = false, onSwipe = toPlayer)
                         }
@@ -416,7 +481,7 @@ fun VolnaRoot(
                     onDismiss = { showSearch = false },
                     onPlayed = {
                         playlistDetail = null
-                        scope.launch { pagerState.scrollToPage(PLAYER_PAGE) }
+                        goToPage(PLAYER_PAGE)
                         showSearch = false
                     },
                 )
@@ -449,6 +514,7 @@ fun VolnaRoot(
                 )
             }
 
+            OnboardingTips()
         }
     }
 }
@@ -530,7 +596,7 @@ private fun VolnaBottomBar(
     onSettings: () -> Unit,
 ) {
     val items = listOf(
-        BottomItem(FILES_PAGE, R.drawable.ic_library, "Файлы"),
+        BottomItem(FILES_PAGE, R.drawable.ic_library, "Музыка"),
         BottomItem(WAVE_PAGE, R.drawable.ic_wave, "Волна"),
         BottomItem(PLAYER_PAGE, R.drawable.ic_play, "Плеер"),
         BottomItem(TRENDS_PAGE, R.drawable.ic_trending, "Подбор"),
@@ -539,7 +605,7 @@ private fun VolnaBottomBar(
     Surface(color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().height(58.dp)) {
-                items.forEach { item ->
+                items.forEachIndexed { index, item ->
                     val selected = if (item.page == PLAYER_PAGE) {
                         page == PLAYER_PAGE || page == WATCH_PAGE
                     } else {
@@ -549,6 +615,12 @@ private fun VolnaBottomBar(
                         Modifier
                             .weight(1f)
                             .fillMaxHeight()
+                            .onGloballyPositioned { coords ->
+                                val center = coords.boundsInRoot().center
+                                if (TipAnchors.bottom[index] != center) {
+                                    TipAnchors.bottom[index] = center
+                                }
+                            }
                             .clickable {
                                 if (item.page < 0) onSettings() else onSelect(item.page)
                             },
@@ -590,7 +662,7 @@ private fun VolnaBottomBar(
 @Composable
 private fun Header(
     title: String,
-    icon: Int,
+    icon: Int?,
     showBack: Boolean,
     onBack: () -> Unit,
     onSearch: () -> Unit,
@@ -611,13 +683,15 @@ private fun Header(
         } else {
             Spacer(Modifier.width(10.dp))
         }
-        Icon(
-            painterResource(icon),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(22.dp),
-        )
-        Spacer(Modifier.width(8.dp))
+        if (icon != null) {
+            Icon(
+                painterResource(icon),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+        }
         Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
         IconButton(onClick = onShare) {
             Icon(painterResource(R.drawable.ic_share), contentDescription = "Поделиться")
@@ -653,6 +727,7 @@ private fun MiniPlayer(vm: PlayerViewModel, onExpand: () -> Unit) {
             VolnaArtwork(
                 model = current.artworkUri,
                 isLocal = current.isLocal,
+                isCopy = current.isCopy,
                 modifier = Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)),
             )
             Spacer(Modifier.width(12.dp))

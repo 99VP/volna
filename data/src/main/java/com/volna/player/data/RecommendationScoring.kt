@@ -158,6 +158,8 @@ internal fun isSongSignal(t: Track): Boolean =
 
 internal fun isLikelySong(t: Track): Boolean = looksLikeSong(t)
 
+internal data class FactorResult(val score: Double, val shared: Boolean)
+
 /**
  * Оценка трека по факторам стиля. Совпадения слов в названии НЕ используются:
  * только исполнитель, язык, настроение/жанр, характер звука, эпоха, длина.
@@ -175,10 +177,31 @@ internal fun factorScore(
     heard: Set<String>,
     scripts: Set<String> = emptySet(),
     genres: Set<String> = emptySet(),
-): Double {
+    /** Для «Волны»: без общего стиля трек не берём, даже если совпал язык. */
+    requireShared: Boolean = false,
+): Double = factorScoreResult(
+    track, artistKeys, moods, contextMoods, sounds, years, preferRu,
+    languageFilter, heard, scripts, genres, requireShared,
+).score
+
+internal fun factorScoreResult(
+    track: Track,
+    artistKeys: Set<String>,
+    moods: Set<String>,
+    contextMoods: Set<String>,
+    sounds: Set<String>,
+    years: List<Int>,
+    preferRu: Boolean,
+    languageFilter: Int,
+    heard: Set<String>,
+    scripts: Set<String> = emptySet(),
+    genres: Set<String> = emptySet(),
+    requireShared: Boolean = false,
+): FactorResult {
     var s = 0.0
     val artist = track.artist.lowercase()
-    if (artistKeys.any { matchArtist(it, artist) }) s += 2.4
+    val sameArtist = artistKeys.any { matchArtist(it, artist) }
+    if (sameArtist) s += 2.4
     if (artist.contains("topic")) s += 0.5
 
     val ru = MusicFilter.isCyrillic(track.title + " " + track.artist)
@@ -191,14 +214,13 @@ internal fun factorScore(
     val text = track.title + " " + track.artist
     val candScript = MusicFilter.scriptOf(text)
     val candGenres = MusicFilter.genreHints(text)
+    val genreOverlap = candGenres.intersect(genres)
     if (scripts.isNotEmpty() && candScript != "other" && candScript !in scripts) {
         s -= 2.0
     }
     if (MusicFilter.genreConflict(genres, candGenres)) {
         s -= 4.0
-    } else if (genres.isNotEmpty() && candGenres.isNotEmpty() &&
-        candGenres.intersect(genres).isEmpty()
-    ) {
+    } else if (genres.isNotEmpty() && candGenres.isNotEmpty() && genreOverlap.isEmpty()) {
         s -= 1.5
     }
     val candMoods = MusicFilter.moods(text)
@@ -214,14 +236,15 @@ internal fun factorScore(
     if (y != null && years.isNotEmpty() && years.any { abs(it - y) <= 3 }) s += 0.8
 
     // связность стиля: хотя бы один общий фактор, иначе резко вниз
-    val shared = moodOverlap.isNotEmpty() || soundOverlap.isNotEmpty() ||
-        artistKeys.any { matchArtist(it, artist) }
-    if (!shared && (moods.isNotEmpty() || sounds.isNotEmpty())) s -= 3.0
+    val shared = sameArtist || moodOverlap.isNotEmpty() || soundOverlap.isNotEmpty() ||
+        genreOverlap.isNotEmpty()
+    if (requireShared && !shared) return FactorResult(-100.0, false)
+    if (!shared && (moods.isNotEmpty() || sounds.isNotEmpty() || genres.isNotEmpty())) s -= 3.0
 
     if (OnlineRepository.signature(track) in heard) s -= 0.8
     val sec = track.durationMs / 1000
     if (sec in 100..420) s += 0.4
     if (sec > 480) s -= 1.0
     s += Random.nextDouble() * 0.35
-    return s
+    return FactorResult(s, shared)
 }

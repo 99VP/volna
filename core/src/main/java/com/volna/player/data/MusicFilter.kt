@@ -299,6 +299,12 @@ object MusicFilter {
             "epic", "эпик", "саундтрек", "soundtrack", "ost", "orchestr", "оркестр",
             "choir", "хор", "cinematic", "кино",
         ),
+        "medieval" to listOf(
+            "medieval", "средневеков", "средневековье", "gregorian", "григориан",
+            "chanting", "gregorian chant", "хорал", "celtic", "кельт",
+            "ancient music", "древн", "atmospheric", "атмосфер", "ethereal",
+            "фэнтези", "fantasy", "tavern", "таверн", "bardcore", "бард",
+        ),
         "nostalgia" to listOf(
             "retro", "ретро", "nostalgi", "ностальг", "80s", "90s", "2000s", "old",
             "классик", "classic", "хиты прошлых",
@@ -324,8 +330,33 @@ object MusicFilter {
         "lofi" to listOf("lofi", "лофи", "chill"),
         "acoustic" to listOf("acoustic", "акустик", "piano", "unplugged"),
         "live" to listOf(" live ", "concert", "концерт"),
-        "instrumental" to listOf("instrumental", "минус", "минусовк", "karaoke", "караоке"),
+        "instrumental" to listOf(
+            "instrumental", "no vocals", "no vocal", "без вокала", "без слов",
+            "инструментал", "минус", "минусовк", "backing track", "karaoke",
+            "караоке", "bgm", "纯音乐", "伴奏", "轻音乐",
+        ),
     )
+
+    private val INSTRUMENTAL_HINTS = listOf(
+        "instrumental", "no vocals", "no vocal", "без вокала", "без слов",
+        "инструментал", "минус", "минусовк", "backing track", "karaoke",
+        "караоке", "bgm", "background music", "soundtrack", "piano", "пиано",
+        "guitar", "гитар", "saxophone", "sax", "violin", "скрипк", "cello",
+        "orchestra", "оркестр", "symphony", "ambient", "эмбиент", "lofi",
+        "lo-fi", "chillhop", "jazz", "джаз", "classical", "классик",
+        "acoustic", "акустик", "meditation", "медитац", "nature sounds",
+        "rain sounds", "шум дожд", "纯音乐", "轻音乐", "伴奏",
+    )
+
+    private val INSTRUMENTAL_WORD = Regex("(?iu)\\b(?:ost|original score|theme|score)\\b")
+
+    /** Похоже на музыку без слов, даже если в названии нет слова «instrumental». */
+    fun isInstrumentalText(text: String): Boolean {
+        if (text.isBlank()) return false
+        val t = text.lowercase()
+        return INSTRUMENTAL_HINTS.any { t.contains(it) } ||
+            INSTRUMENTAL_WORD.containsMatchIn(t)
+    }
 
     fun soundTags(text: String): Set<String> {
         if (text.isBlank()) return emptySet()
@@ -558,5 +589,13 @@ object MusicFilter {
         }
         val core = words.take(6).joinToString(" ")
         return core.ifBlank { base }
+    }
+
+    fun titleFamily(title: String): String {
+        val core = signature(title, "").trim()
+        if (core.isEmpty()) return ""
+        val words = core.split(' ').filter { it.isNotBlank() }
+        val first = words.firstOrNull { it.length >= 3 } ?: words.firstOrNull() ?: return ""
+        return if (hasCjk(first) && first.length > 2) first.take(2) else first
     }
 }

@@ -12,15 +12,22 @@ import androidx.media3.common.Timeline
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.media3.common.util.UnstableApi
+import com.volna.player.data.AudioAnalyzer
+import com.volna.player.data.AudioProfile
+import com.volna.player.data.LibraryImportResult
+import com.volna.player.data.LibraryTransferOptions
 import com.volna.player.data.LocalEdit
 import com.volna.player.data.LocalLibrary
 import com.volna.player.data.LibraryStore
 import com.volna.player.data.LyricsRepository
+import com.volna.player.data.keptSegments
 import com.volna.player.data.TrimExporter
 import com.volna.player.data.MeaningExtractor
 import com.volna.player.data.MusicFilter
 import com.volna.player.data.OnlineRepository
 import com.volna.player.data.Playlist
+import com.volna.player.data.RecommendationPolicy
+import com.volna.player.data.ScoredCandidate
 import com.volna.player.data.SettingsStore
 import com.volna.player.data.Track
 import com.volna.player.data.TrackDownloader
@@ -46,8 +53,22 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.schabi.newpipe.extractor.ServiceList
 
-/** Тренды обновляем не чаще раза в 6 часов, если пользователь не нажал «Обновить». */
-private const val TREND_TTL_MS = 6 * 60 * 60 * 1000L
+/** Подборки обновляем не чаще раза в сутки, если пользователь не потянул вниз. */
+private const val TREND_TTL_MS = 24 * 60 * 60 * 1000L
+private const val MOOD_TTL_MS = 24 * 60 * 60 * 1000L
+
+private data class SimilarSnapshot(val tracks: List<Track>, val index: Int)
+
+private data class LibraryState(
+    val favorites: List<Track>,
+    val playlists: List<Playlist>,
+    val history: List<Track>,
+    val disliked: Set<String>,
+    val dislikedTracks: List<Track>,
+    val hidden: List<Track>,
+    val downloaded: Map<String, String>,
+    val videoQueue: List<Track>,
+)
 
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlayerViewModel(app: Application) : AndroidViewModel(app) {
@@ -68,6 +89,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _duration = MutableStateFlow(0L)
     val duration: StateFlow<Long> = _duration.asStateFlow()
+
+    private val _seekable = MutableStateFlow(false)
+    val seekable: StateFlow<Boolean> = _seekable.asStateFlow()
 
     private val _queue = MutableStateFlow<List<QueueEntry>>(emptyList())
     val queue: StateFlow<List<QueueEntry>> = _queue.asStateFlow()
@@ -127,6 +151,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _trendLoading = MutableStateFlow<Set<String>>(emptySet())
     val trendLoading: StateFlow<Set<String>> = _trendLoading.asStateFlow()
+    private val trendStarting = HashSet<String>()
 
     private val _favorites = MutableStateFlow<List<Track>>(emptyList())
     val favorites: StateFlow<List<Track>> = _favorites.asStateFlow()
@@ -148,6 +173,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _moodLoading = MutableStateFlow<Set<String>>(emptySet())
     val moodLoading: StateFlow<Set<String>> = _moodLoading.asStateFlow()
+    private val moodStarting = HashSet<String>()
+
+    /** Меняется при каждом обновлении, чтобы подборка не повторялась. */
+    private var moodRotation = 0
 
     /** Волна собрана из музыки на телефоне (нет сети или онлайн-подбор пуст). */
     private val _waveLocal = MutableStateFlow(false)
@@ -235,10 +264,13 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private var prevDur = 0L
 
     private val store = LibraryStore(app)
+    private var libraryJob: Job? = null
     private val trackById = HashMap<String, Track>()
 
     /** Запрос на воспроизведение, пока контроллер ещё поднимается. */
     private var pendingPlay: Pair<List<Track>, Int>? = null
+    private var lastPlaybackSave = 0L
+    private var restoringPlayback = false
 
     private val playerListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -253,13 +285,18 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             onChanged()
             currentTrack()?.let { recordHistory(it) }
             maybeExtendQueue()
+            persistPlayback()
         }
 
         override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) = onChanged()
-        override fun onTimelineChanged(timeline: Timeline, reason: Int) = onChanged()
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+            onChanged()
+            persistPlayback()
+        }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             onChanged()
+            persistPlayback()
             if (playbackState == Player.STATE_ENDED) {
                 maybeExtendQueue(play = true)
             }
@@ -268,6 +305,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _isPlaying.value = isPlaying
             onChanged()
+            persistPlayback()
         }
 
         override fun onShuffleModeEnabledChanged(enabled: Boolean) {
@@ -303,16 +341,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
-        _favorites.value = store.favorites()
-        _playlists.value = store.playlists()
-        _history.value = store.history()
-        _disliked.value = store.disliked()
-        _dislikedTracks.value = store.syncDislikedTracks(_favorites.value + _history.value)
-        _hiddenLocal.value = store.hiddenLocal()
-        _downloaded.value = store.downloaded()
+        loadLibraryAsync()
         _updateDismissed.value = appContext.getSharedPreferences("volna_update", android.content.Context.MODE_PRIVATE)
             .getString("dismissed", null)
-        _videoQueue.value = store.videoQueue()
         refreshUpdateDownloadState()
 
         val token = SessionToken(
@@ -355,19 +386,28 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             _controller.value = controller
             _playerError.value = null
             refresh(controller)
-            pendingPlay?.let { (tracks, idx) ->
+            val pending = pendingPlay
+            if (pending != null) {
                 pendingPlay = null
-                playTracks(tracks, idx)
+                playTracks(pending.first, pending.second)
+            } else if (controller.mediaItemCount == 0) {
+                restorePlayback(controller)
             }
             viewModelScope.launch {
                 while (isActive) {
                     delay(500)
                     _position.value = controller.currentPosition.coerceAtLeast(0L)
                     _duration.value = controller.duration.coerceAtLeast(0L)
+                    _seekable.value = controller.isCurrentMediaItemSeekable
                     _isPlaying.value = controller.isPlaying
                     prevMediaId = controller.currentMediaItem?.mediaId
                     prevPos = controller.currentPosition.coerceAtLeast(0L)
                     prevDur = controller.duration.coerceAtLeast(0L)
+                    val now = System.currentTimeMillis()
+                    if (controller.isPlaying && now - lastPlaybackSave >= 10_000L) {
+                        lastPlaybackSave = now
+                        persistPlayback()
+                    }
                 }
             }
         }, ContextCompat.getMainExecutor(appContext))
@@ -395,6 +435,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private fun refresh(c: MediaController) {
         _isPlaying.value = c.isPlaying
         _duration.value = c.duration.coerceAtLeast(0L)
+        _seekable.value = c.isCurrentMediaItemSeekable
         _position.value = c.currentPosition.coerceAtLeast(0L)
         _currentIndex.value = c.currentMediaItemIndex
         _shuffle.value = c.shuffleModeEnabled
@@ -412,6 +453,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 album = md.albumTitle?.toString().orEmpty(),
                 artworkUri = md.artworkUri?.toString(),
                 isLocal = local,
+                isCopy = trackById[it.mediaId]?.isCopy == true,
             )
         }
 
@@ -428,6 +470,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     artist = md.artist?.toString().orEmpty(),
                     artworkUri = md.artworkUri?.toString(),
                     isLocal = local,
+                    isCopy = trackById[mediaItem.mediaId]?.isCopy == true,
                 ),
             )
         }
@@ -448,7 +491,15 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val index = startIndex.coerceIn(0, tracks.size - 1)
         val ordered = tracks.drop(index) + tracks.take(index)
         _similarActive.value = false
+        similarSnapshot = null
+        similarJob?.cancel()
+        similarGeneration++
+        loadingSimilar = false
+        _similarLoading.value = false
         styleAnchor = ordered[0]
+        extendGeneration++
+        sessionSeeds.clear()
+        sessionSeeds.addLast(ordered[0])
         trackById.clear()
         for (t in ordered) trackById[t.id] = t
         val items = ordered.map { TrackMediaItem.toMediaItem(it) }
@@ -470,6 +521,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val idx = index.coerceIn(0, tracks.lastIndex)
         val anchor = tracks[idx]
         playTracks(tracks, idx)
+        snapshotOriginalQueue()
         rebuildSimilarQueue(anchor)
     }
 
@@ -669,6 +721,14 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         return trackFromMediaItem(item).also { trackById[id] = it }
     }
 
+    /** Локальный файл для «Поделиться»: сам трек или его скачанная копия. */
+    fun shareLocalUri(track: Track?): String? {
+        track ?: return null
+        track.localUri?.let { return it }
+        val key = track.pageUrl ?: track.streamUrl ?: track.id
+        return _downloaded.value[key]
+    }
+
     fun isFavorite(track: Track): Boolean =
         _favorites.value.any { LibraryStore.sameTrack(it, track) }
 
@@ -739,8 +799,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     /** Очистить только кэши, не трогая избранное/плейлисты/историю. */
     fun clearCaches() {
         _trendTracks.value = emptyMap()
+        _moodTracks.value = emptyMap()
         _wave.value = emptyList()
         runCatching { store.clearTrends() }
+        runCatching { store.clearMoods() }
         runCatching { OnlineRepository.clearCaches() }
     }
 
@@ -953,17 +1015,48 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Перечитать данные из хранилища (например, после лайка из уведомления). */
     fun reloadLibrary() {
-        runCatching {
-            _favorites.value = store.favorites()
-            _playlists.value = store.playlists()
-            _history.value = store.history()
-            _disliked.value = store.disliked()
-            _dislikedTracks.value = store.syncDislikedTracks(
-                _favorites.value + _history.value + _localTracks.value,
-            )
-            _hiddenLocal.value = store.hiddenLocal()
-            _downloaded.value = store.downloaded()
+        loadLibraryAsync()
+    }
+
+    private fun loadLibraryAsync() {
+        if (libraryJob?.isActive == true) return
+        libraryJob = viewModelScope.launch {
+            val state = withContext(Dispatchers.IO) {
+                store.dropLegacyPicks()
+                val favorites = store.favorites()
+                val history = store.history()
+                LibraryState(
+                    favorites = favorites,
+                    playlists = store.playlists(),
+                    history = history,
+                    disliked = store.disliked(),
+                    dislikedTracks = store.syncDislikedTracks(favorites + history + _localTracks.value),
+                    hidden = store.hiddenLocal(),
+                    downloaded = store.downloaded(),
+                    videoQueue = store.videoQueue(),
+                )
+            }
+            _favorites.value = state.favorites
+            _playlists.value = state.playlists
+            _history.value = state.history
+            _disliked.value = state.disliked
+            _dislikedTracks.value = state.dislikedTracks
+            _hiddenLocal.value = state.hidden
+            _downloaded.value = state.downloaded
+            _videoQueue.value = state.videoQueue
         }
+    }
+
+    fun exportLibrary(options: LibraryTransferOptions): String =
+        store.exportData(options)
+
+    fun importLibrary(text: String, options: LibraryTransferOptions): LibraryImportResult {
+        val result = store.importData(text, options)
+        libraryJob?.cancel()
+        libraryJob = null
+        loadLibraryAsync()
+        loadLocal()
+        return result
     }
 
     /** «Моя волна» — подбор по избранному. */
@@ -972,18 +1065,15 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _loadingWave.value = true
             try {
-                val taste = buildTaste(favoritesOnly = true)
+                // Волна зависит только от избранного. История, прослушивания
+                // трендов и подборок на неё не влияют.
+                val taste = buildTaste(favoritesOnly = true, ignoreListening = true)
                 if (taste.seeds.isEmpty() && taste.artists.isEmpty()) {
                     _wave.value = emptyList()
                     _waveLocal.value = false
                     return@launch
                 }
-                val hits = _trendTracks.value["charts"].orEmpty().ifEmpty {
-                    val t = runCatching { OnlineRepository.trending("charts") }.getOrDefault(emptyList())
-                    if (t.isNotEmpty()) _trendTracks.value = _trendTracks.value + ("charts" to t)
-                    t
-                }
-                val online = runCatching { OnlineRepository.myWave(taste, hits) }.getOrDefault(emptyList())
+                val online = runCatching { OnlineRepository.myWave(taste) }.getOrDefault(emptyList())
                 if (online.isNotEmpty()) {
                     _wave.value = online
                     _waveLocal.value = false
@@ -1003,10 +1093,13 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun buildTaste(favoritesOnly: Boolean = false): OnlineRepository.MyWaveTaste {
+    private fun buildTaste(
+        favoritesOnly: Boolean = false,
+        ignoreListening: Boolean = false,
+    ): OnlineRepository.MyWaveTaste {
         val favs = _favorites.value
-        val hist = _history.value
-        val stats = store.stats()
+        val hist = if (ignoreListening) emptyList() else _history.value
+        val stats = if (ignoreListening) emptyMap() else store.stats()
         val disliked = _disliked.value
         val base = if (favoritesOnly) favs else favs + hist
 
@@ -1036,7 +1129,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
         val artists = artistCount.entries.sortedByDescending { it.value }.map { it.key }.take(8)
 
-        val heard = (stats.keys + hist.map { OnlineRepository.signature(it) }).toSet()
+        val heard = if (ignoreListening) {
+            emptySet()
+        } else {
+            (stats.keys + hist.map { OnlineRepository.signature(it) }).toSet()
+        }
         val ruCount = base.count { MusicFilter.isCyrillic(it.title + " " + it.artist) }
         val preferRu = base.isNotEmpty() && ruCount * 2 >= base.size
 
@@ -1088,20 +1185,27 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             .map { it.key }
             .toSet()
         val localNext = HashMap<String, Int>()
-        for (seed in seeds.take(8)) {
-            for ((id, count) in store.nextAfter(seed.id, 8)) {
-                localNext[id] = (localNext[id] ?: 0) + count
+        if (!ignoreListening) {
+            for (seed in seeds.take(8)) {
+                for ((id, count) in store.nextAfter(seed.id, 8)) {
+                    localNext[id] = (localNext[id] ?: 0) + count
+                }
             }
         }
         val seedYears = all.mapNotNull { MusicFilter.yearIn(it.title) }.distinct()
 
-        // контекст: время суток влияет на настроение подборки
-        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-        val contextMoods = when (hour) {
-            in 0..5 -> setOf("calm", "sad")
-            in 6..11 -> setOf("party", "electronic")
-            in 12..17 -> setOf("party", "rap")
-            else -> setOf("love", "calm")
+        // контекст: время суток влияет на подборки по настроению,
+        // но не на «Волну» — она должна зависеть только от избранного.
+        val contextMoods = if (ignoreListening) {
+            emptySet()
+        } else {
+            val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+            when (hour) {
+                in 0..5 -> setOf("calm", "sad")
+                in 6..11 -> setOf("party", "electronic")
+                in 12..17 -> setOf("party", "rap")
+                else -> setOf("love", "calm")
+            }
         }
 
         return OnlineRepository.MyWaveTaste(
@@ -1126,14 +1230,59 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private fun evaluateLeft() {
         val id = prevMediaId ?: return
         val t = trackById[id] ?: return
+        analyzeAudio(t)
         if (prevDur <= 0) return
         val sig = OnlineRepository.signature(t)
         val ratio = prevPos.toFloat() / prevDur
         runCatching {
             if (ratio >= 0.85f) {
                 store.bump(sig, 1)
+                rememberSessionSeed(t)
             } else if (ratio <= 0.2f) {
                 store.bump(sig, 2)
+            }
+        }
+    }
+
+    private fun rememberSessionSeed(track: Track) {
+        if (sessionSeeds.any { it.id == track.id }) return
+        sessionSeeds.addLast(track)
+        while (sessionSeeds.size > 2) sessionSeeds.removeFirst()
+    }
+
+    private fun feedbackPenalty(): (Track) -> Double {
+        val stats = store.stats()
+        return { track ->
+            val s = stats[OnlineRepository.signature(track)] ?: IntArray(5)
+            val skip = s[2]
+            val complete = s[1]
+            val like = s[3]
+            when {
+                skip >= complete + 2 && like == 0 -> -1.2
+                skip > complete -> -0.5
+                complete > skip && like > 0 -> 0.25
+                else -> 0.0
+            }
+        }
+    }
+
+    private fun analyzeAudio(track: Track) {
+        val uri = track.localUri
+            ?: _downloaded.value[track.pageUrl ?: track.streamUrl ?: track.id]
+            ?: return
+        val key = track.id
+        if (key.isBlank() || key in audioProfiles || key in audioFailed) return
+        analysisJob?.cancel()
+        analysisJob = viewModelScope.launch(Dispatchers.IO) {
+            val profile = try {
+                AudioAnalyzer.analyze(appContext, uri)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            withContext(Dispatchers.Main) {
+                if (profile != null) audioProfiles[key] = profile else audioFailed.add(key)
             }
         }
     }
@@ -1269,6 +1418,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         _downloaded.value = store.removeDownloadedByUri(uri)
         _hiddenLocal.value = store.removeHiddenByUri(uri)
         _localTracks.value = _localTracks.value.filterNot { it.localUri == uri }
+        dropDeletedLocalFromPlayer(uri)
         loadLocal()
         _toast.value = "Скачанная копия удалена"
     }
@@ -1297,8 +1447,34 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         _history.value = store.history()
         _hiddenLocal.value = store.hiddenLocal()
         _localTracks.value = _localTracks.value.filterNot { it.localUri == uri }
+        dropDeletedLocalFromPlayer(uri, track.id)
         loadLocal()
         _toast.value = "Файл удалён с устройства"
+    }
+
+    /** Убирает удалённый локальный файл из очереди и с экрана плеера сразу. */
+    private fun dropDeletedLocalFromPlayer(uri: String, trackId: String? = null) {
+        val c = _controller.value ?: return
+        var removed = false
+        for (i in c.mediaItemCount - 1 downTo 0) {
+            val item = c.getMediaItemAt(i)
+            val itemUri = item.localConfiguration?.uri?.toString()
+            if (itemUri == uri || (trackId != null && item.mediaId == trackId)) {
+                c.removeMediaItem(i)
+                removed = true
+            }
+        }
+        if (removed && c.mediaItemCount == 0) {
+            runCatching { c.stop() }
+            runCatching { c.clearMediaItems() }
+            store.clearPlayback()
+            _now.value = null
+            _queue.value = emptyList()
+            _currentIndex.value = -1
+            _position.value = 0L
+            _duration.value = 0L
+            _isPlaying.value = false
+        }
     }
 
     /**
@@ -1343,20 +1519,27 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _loadingLocal.value = true
             try {
-                val edits = store.localEdits()
-                val hidden = _hiddenLocal.value.mapNotNull { it.localUri }.toSet()
-                _localTracks.value = LocalLibrary.load(appContext)
-                    .filter { track -> track.localUri?.let { it in hidden } != true }
-                    .map { track ->
-                        track.localUri?.let { edits[it] }
-                            ?.let { LocalLibrary.applyEdit(track, it) }
-                            ?: track
+                val result = withContext(Dispatchers.IO) {
+                    val edits = store.localEdits()
+                    val hidden = _hiddenLocal.value.mapNotNull { it.localUri }.toSet()
+                    val tracks = LocalLibrary.load(appContext)
+                        .filter { track -> track.localUri?.let { it in hidden } != true }
+                        .map { track ->
+                            track.localUri?.let { edits[it] }
+                                ?.let { LocalLibrary.applyEdit(track, it) }
+                                ?: track
+                        }
+                    val dislikedTracks = if (_disliked.value.isNotEmpty()) {
+                        store.syncDislikedTracks(
+                            _favorites.value + _history.value + tracks,
+                        )
+                    } else {
+                        null
                     }
-                if (_disliked.value.isNotEmpty()) {
-                    _dislikedTracks.value = store.syncDislikedTracks(
-                        _favorites.value + _history.value + _localTracks.value,
-                    )
+                    tracks to dislikedTracks
                 }
+                _localTracks.value = result.first
+                result.second?.let { _dislikedTracks.value = it }
             } catch (_: Exception) {
                 _localTracks.value = emptyList()
             } finally {
@@ -1393,6 +1576,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             artworkUri = artworkUri,
             trimStartMs = trimStartMs.coerceAtLeast(0L),
             trimEndMs = trimEndMs.coerceAtLeast(0L),
+            isCopy = track.isCopy,
         )
         store.saveLocalEdit(uri, edit)
         val edited = LocalLibrary.applyEdit(track, edit)
@@ -1417,23 +1601,30 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             _exporting.value = true
             try {
                 var trimmed = true
+                val baseTitle = title.trim().ifBlank { track.title }
+                val copyTitle = if (baseTitle.contains("· копия", true)) {
+                    baseTitle
+                } else {
+                    "$baseTitle · копия"
+                }
                 val uri = runCatching {
                     TrimExporter.export(
-                        appContext, track, title, artist,
+                        appContext, track, copyTitle, artist,
                         trimStartMs.coerceAtLeast(0L), trimEndMs.coerceAtLeast(0L),
                     )
                 }.getOrElse {
                     trimmed = false
-                    TrimExporter.copyOriginal(appContext, track, title)
+                    TrimExporter.copyOriginal(appContext, track, copyTitle)
                 }
                 store.saveLocalEdit(
                     uri,
                     LocalEdit(
-                        title = title.trim(),
+                        title = copyTitle,
                         artist = artist.trim(),
                         artworkUri = artworkUri,
                         trimStartMs = if (trimmed) 0L else trimStartMs,
                         trimEndMs = if (trimmed) 0L else trimEndMs,
+                        isCopy = true,
                     ),
                 )
                 _toast.value = "Копия создана"
@@ -1446,14 +1637,14 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun createLocalSlices(
+    fun createLocalCut(
         track: Track,
         title: String,
         artist: String,
         artworkUri: String?,
         trimStartMs: Long,
         trimEndMs: Long,
-        cutsMs: List<Long>,
+        flagsMs: List<Long>,
     ) {
         if (_exporting.value) return
         viewModelScope.launch {
@@ -1461,52 +1652,35 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val start = trimStartMs.coerceAtLeast(0L)
                 val end = if (trimEndMs > start) trimEndMs else track.durationMs
-                val inside = cutsMs
-                    .filter { it > start && it < end }
-                    .distinct()
-                    .sorted()
-                val points = (listOf(start) + inside + end).distinct().sorted()
-                var created = 0
-                val total = points.lastIndex
-                for (i in 0 until total) {
-                    val a = points[i]
-                    val b = points[i + 1]
-                    if (b - a < 1000L) continue
-                    val partTitle = if (total > 1) {
-                        "${title.trim().ifBlank { track.title }} · ${i + 1}"
-                    } else {
-                        title.trim().ifBlank { track.title }
-                    }
-                    val uri = runCatching {
-                        TrimExporter.export(
-                            appContext, track, partTitle, artist,
-                            a, b,
-                        )
-                    }.getOrNull() ?: continue
-                    store.saveLocalEdit(
-                        uri,
-                        LocalEdit(
-                            title = partTitle,
-                            artist = artist.trim(),
-                            artworkUri = artworkUri,
-                            trimStartMs = 0L,
-                            trimEndMs = 0L,
-                        ),
-                    )
-                    created++
+                val segments = keptSegments(start, end, flagsMs)
+                if (segments.isEmpty()) {
+                    _toast.value = "Нечего вырезать"
+                    return@launch
                 }
-                if (created > 0) {
-                    _toast.value = if (total > 1) {
-                        "Создано частей: $created"
-                    } else {
-                        "Копия создана"
-                    }
-                    loadLocal()
+                val baseTitle = title.trim().ifBlank { track.title }
+                val cutTitle = if (baseTitle.contains("· копия", true)) {
+                    baseTitle
                 } else {
-                    _toast.value = "Не удалось нарезать"
+                    "$baseTitle · копия"
                 }
+                val uri = TrimExporter.exportSegments(
+                    appContext, track, cutTitle, artist, segments,
+                )
+                store.saveLocalEdit(
+                    uri,
+                    LocalEdit(
+                        title = cutTitle,
+                        artist = artist.trim(),
+                        artworkUri = artworkUri,
+                        trimStartMs = 0L,
+                        trimEndMs = 0L,
+                        isCopy = true,
+                    ),
+                )
+                _toast.value = "Вырезано"
+                loadLocal()
             } catch (e: Exception) {
-                _toast.value = "Не удалось нарезать: ${e.message ?: "ошибка"}"
+                _toast.value = "Не удалось вырезать: ${e.message ?: "ошибка"}"
             } finally {
                 _exporting.value = false
             }
@@ -1531,24 +1705,28 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadTrend(id: String, force: Boolean = false) {
         if (id == "recommended") return
-        if (id in _trendLoading.value) return
-        // Сначала показываем кэш (мгновенно), потом обновляем в фоне.
-        val cached = store.loadTrend(id)
-        if (cached.isNotEmpty()) {
-            _trendTracks.value = _trendTracks.value + (id to cached)
-            // Свежий кэш не дёргает сеть при каждом входе на вкладку.
-            if (!force && store.trendAgeMs(id) < TREND_TTL_MS) return
-        }
+        if (id in _trendLoading.value || id in trendStarting) return
+        if (!force && _trendTracks.value[id]?.isNotEmpty() == true) return
+        trendStarting += id
+        _trendLoading.value = _trendLoading.value + id
         viewModelScope.launch {
-            _trendLoading.value = _trendLoading.value + id
             try {
+                val cached = withContext(Dispatchers.IO) { store.loadTrend(id) }
+                if (cached.isNotEmpty()) {
+                    _trendTracks.value = _trendTracks.value + (id to cached)
+                    val fresh = withContext(Dispatchers.IO) {
+                        store.trendAgeMs(id) < TREND_TTL_MS
+                    }
+                    if (!force && fresh) return@launch
+                }
                 val list = OnlineRepository.trending(id)
                 if (list.isNotEmpty()) {
                     _trendTracks.value = _trendTracks.value + (id to list)
-                    store.saveTrend(id, list)
+                    withContext(Dispatchers.IO) { store.saveTrend(id, list) }
                 }
             } catch (_: Exception) {
             } finally {
+                trendStarting -= id
                 _trendLoading.value = _trendLoading.value - id
             }
         }
@@ -1556,15 +1734,35 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Рекомендации по настроению: избранное, история, скипы, поиск, жанр и звук. */
     fun loadMood(mood: String, force: Boolean = false) {
-        if (mood in _moodLoading.value) return
+        if (mood in _moodLoading.value || mood in moodStarting) return
         if (!force && _moodTracks.value[mood]?.isNotEmpty() == true) return
+        moodStarting += mood
+        _moodLoading.value = _moodLoading.value + mood
         viewModelScope.launch {
-            _moodLoading.value = _moodLoading.value + mood
             try {
-                val list = OnlineRepository.recommendMood(mood, buildTaste())
-                _moodTracks.value = _moodTracks.value + (mood to list)
+                if (_moodTracks.value[mood].isNullOrEmpty()) {
+                    val cached = withContext(Dispatchers.IO) { store.loadMood(mood) }
+                    if (cached.isNotEmpty()) {
+                        _moodTracks.value = _moodTracks.value + (mood to cached)
+                        val fresh = withContext(Dispatchers.IO) {
+                            store.moodAgeMs(mood) < MOOD_TTL_MS
+                        }
+                        if (!force && fresh) return@launch
+                    }
+                }
+                val list = OnlineRepository.recommendMood(
+                    mood,
+                    buildTaste(),
+                    limit = 60,
+                    rotation = ++moodRotation,
+                )
+                if (list.isNotEmpty()) {
+                    _moodTracks.value = _moodTracks.value + (mood to list)
+                    withContext(Dispatchers.IO) { store.saveMood(mood, list) }
+                }
             } catch (_: Exception) {
             } finally {
+                moodStarting -= mood
                 _moodLoading.value = _moodLoading.value - mood
             }
         }
@@ -1630,6 +1828,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         styleAnchor = track
+        extendGeneration++
+        sessionSeeds.clear()
+        sessionSeeds.addLast(track)
 
         val generation = ++similarGeneration
         similarJob?.cancel()
@@ -1638,7 +1839,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         _similarLoading.value = true
         similarJob = viewModelScope.launch {
             try {
-                val related = OnlineRepository.related(track)
+                val penalty = withContext(Dispatchers.IO) { feedbackPenalty() }
+                val related = OnlineRepository.related(
+                    track,
+                    penalty,
+                    audioProfiles[track.id],
+                )
                 if (generation != similarGeneration) return@launch
                 val recent = recentlyHeard()
                 val cc = _controller.value ?: return@launch
@@ -1680,12 +1886,75 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private var loadingSimilar = false
     private var similarJob: kotlinx.coroutines.Job? = null
     private var similarGeneration = 0
+    private var extendGeneration = 0
+    private var similarSnapshot: SimilarSnapshot? = null
+    private var restoringQueue = false
 
     /** Песня-«якорь» сессии: под неё держим автопродление, чтобы не уезжать в другой жанр. */
     private var styleAnchor: Track? = null
 
-    /** Кнопка «Похожие» - перестроить очередь под текущий трек. */
-    fun addSimilarNow() = rebuildSimilarQueue()
+    private val sessionSeeds = ArrayDeque<Track>()
+    private val audioProfiles = HashMap<String, AudioProfile>()
+    private val audioFailed = HashSet<String>()
+    private var analysisJob: Job? = null
+
+    /** Кнопка «Похожие»: включить подбор или вернуть исходную очередь. */
+    fun toggleSimilar() {
+        if (_similarLoading.value) return
+        if (_similarActive.value) {
+            restoreOriginalQueue()
+        } else {
+            snapshotOriginalQueue()
+            rebuildSimilarQueue()
+        }
+    }
+
+    private fun snapshotOriginalQueue() {
+        val c = _controller.value ?: return
+        if (c.mediaItemCount == 0) return
+        val tracks = ArrayList<Track>(c.mediaItemCount)
+        for (i in 0 until c.mediaItemCount) tracks.add(trackFromMediaItem(c.getMediaItemAt(i)))
+        similarSnapshot = SimilarSnapshot(tracks, c.currentMediaItemIndex)
+    }
+
+    /** Текущая песня продолжает играть, а следующие снова идут из исходной очереди. */
+    private fun restoreOriginalQueue() {
+        val snap = similarSnapshot
+        similarJob?.cancel()
+        similarJob = null
+        similarGeneration++
+        loadingSimilar = false
+        _similarLoading.value = false
+        _similarActive.value = false
+        similarSnapshot = null
+        styleAnchor = null
+        extendGeneration++
+        sessionSeeds.clear()
+        val c = _controller.value ?: return
+        if (snap == null) return
+        restoringQueue = true
+        try {
+            runCatching {
+                val cur = c.currentMediaItemIndex
+                if (cur !in 0 until c.mediaItemCount) return@runCatching
+                if (cur > 0) c.removeMediaItems(0, cur)
+                if (c.mediaItemCount > 1) c.removeMediaItems(1, c.mediaItemCount)
+                val seen = HashSet<String>()
+                c.currentMediaItem?.mediaId?.let { seen.add(it) }
+                val items = ArrayList<MediaItem>()
+                for (t in snap.tracks.drop(snap.index + 1)) {
+                    if (seen.add(t.id)) {
+                        trackById[t.id] = t
+                        items.add(TrackMediaItem.toMediaItem(t))
+                    }
+                }
+                if (items.isNotEmpty()) c.addMediaItems(items)
+            }
+        } finally {
+            restoringQueue = false
+        }
+        persistPlayback()
+    }
 
     /**
      * Похожие по смыслу: берём текст из LRCLIB, вытаскиваем ключевые
@@ -1735,68 +2004,166 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun maybeExtendQueue(play: Boolean = false, force: Boolean = false) {
+        if (restoringQueue) return
         val c = _controller.value ?: return
         if (c.mediaItemCount == 0) return
         val nearEnd = c.currentMediaItemIndex >= c.mediaItemCount - 2
         if (!force && !play && !nearEnd) return
         if (loadingSimilar) return
-        // Ориентир - «якорь» сессии; текущий трек добавляем для лёгкого смещения стиля.
-        val seeds = ArrayList<Track>()
-        styleAnchor?.let { seeds.add(it) }
-        currentTrack()?.let { cur -> if (seeds.none { it.id == cur.id }) seeds.add(cur) }
-        if (seeds.isEmpty()) return
+        val prevAnchor = styleAnchor
+        val anchor = prevAnchor ?: currentTrack() ?: return
+        if (prevAnchor == null) styleAnchor = anchor
+        val generation = ++extendGeneration
 
         loadingSimilar = true
         viewModelScope.launch {
             try {
-                val pool = LinkedHashMap<String, Track>()
-                for (s in seeds) {
-                    runCatching { OnlineRepository.related(s) }.getOrDefault(emptyList())
-                        .forEach { pool.putIfAbsent(it.id, it) }
-                    if (pool.size >= 30) break
-                }
-                val related = pool.values.toList()
-                val recent = recentlyHeard()
                 val cc = _controller.value ?: return@launch
-                val existing = HashSet<String>()
-                val existingSigs = HashSet<String>()
+                val existingTracks = ArrayList<Track>(cc.mediaItemCount)
+                val existingIds = HashSet<String>()
                 for (i in 0 until cc.mediaItemCount) {
-                    val mi = cc.getMediaItemAt(i)
-                    existing.add(mi.mediaId)
-                    val sig = OnlineRepository.signature(
-                        Track(
-                            id = mi.mediaId,
-                            title = mi.mediaMetadata.title?.toString().orEmpty(),
-                            artist = mi.mediaMetadata.artist?.toString().orEmpty(),
-                        ),
-                    )
-                    if (sig.isNotEmpty()) existingSigs.add(sig)
+                    val t = trackFromMediaItem(cc.getMediaItemAt(i))
+                    existingTracks.add(t)
+                    existingIds.add(t.id)
                 }
-                val items = related
-                    .asSequence()
-                    .filter { it.id !in existing }
-                    .filter { OnlineRepository.signature(it) !in _disliked.value }
-                    .filter { OnlineRepository.signature(it) !in recent }
-                    .filter {
-                        val sig = OnlineRepository.signature(it)
-                        sig.isEmpty() || sig !in existingSigs
+                val recent = recentlyHeard()
+                val penalty = withContext(Dispatchers.IO) { feedbackPenalty() }
+                val seeds = ArrayList<Track>()
+                seeds.add(anchor)
+                for (t in sessionSeeds) {
+                    if (seeds.none { it.id == t.id }) seeds.add(t)
+                    if (seeds.size >= 3) break
+                }
+                val pool = LinkedHashMap<String, ScoredCandidate>()
+                for (s in seeds) {
+                    val seedAudio = audioProfiles[s.id]
+                    val candidates = runCatching {
+                        OnlineRepository.relatedRanked(s, penalty, seedAudio)
+                    }.getOrDefault(emptyList())
+                    for (cand in candidates) {
+                        val sig = OnlineRepository.signature(cand.track)
+                        if (cand.track.id in existingIds) continue
+                        if (sig in _disliked.value || sig in recent) continue
+                        val old = pool[cand.track.id]
+                        pool[cand.track.id] = if (old == null) {
+                            cand
+                        } else {
+                            cand.copy(
+                                score = maxOf(old.score, cand.score),
+                                shared = old.shared || cand.shared,
+                            )
+                        }
                     }
-                    .map { TrackMediaItem.toMediaItem(it) }
-                    .take(20)
-                    .toList()
-                if (items.isNotEmpty()) {
-                    cc.addMediaItems(items)
-                    for (t in related) trackById[t.id] = t
-                    if (play) {
-                        cc.seekToNextMediaItem()
-                        cc.prepare()
-                        cc.play()
+                    if (pool.size >= 40) break
+                }
+                var selected = RecommendationPolicy.compose(
+                    pool.values.toList(),
+                    existing = existingTracks,
+                    limit = 20,
+                    medium = true,
+                )
+                if (generation != extendGeneration) return@launch
+                if (selected.isEmpty()) {
+                    val current = currentTrack()
+                    if (current != null && current.id != anchor.id) {
+                        val fallback = runCatching {
+                            OnlineRepository.relatedRanked(
+                                current,
+                                penalty,
+                                audioProfiles[current.id],
+                            )
+                        }.getOrDefault(emptyList())
+                        selected = RecommendationPolicy.compose(
+                            fallback,
+                            existing = existingTracks,
+                            limit = 20,
+                            medium = true,
+                        )
+                        if (selected.isNotEmpty()) {
+                            if (generation != extendGeneration) return@launch
+                            styleAnchor = current
+                            sessionSeeds.clear()
+                            sessionSeeds.addLast(current)
+                        }
                     }
+                }
+                if (selected.isEmpty()) {
+                    if (generation == extendGeneration) styleAnchor = prevAnchor
+                    return@launch
+                }
+                if (generation != extendGeneration) return@launch
+                cc.addMediaItems(selected.map { TrackMediaItem.toMediaItem(it) })
+                for (t in selected) trackById[t.id] = t
+                if (play) {
+                    cc.seekToNextMediaItem()
+                    cc.prepare()
+                    cc.play()
                 }
             } catch (_: Exception) {
             } finally {
                 loadingSimilar = false
             }
+        }
+    }
+
+    /** Сохраняет очередь и позицию, чтобы плеер не сбрасывался после смерти сервиса. */
+    fun savePlaybackState() = persistPlayback()
+
+    fun restorePlaybackIfEmpty() {
+        val c = _controller.value ?: return
+        if (runCatching { c.mediaItemCount == 0 }.getOrDefault(false)) {
+            restorePlayback(c)
+        }
+    }
+
+    private fun persistPlayback() {
+        if (restoringPlayback || restoringQueue) return
+        val c = _controller.value ?: return
+        if (c.mediaItemCount == 0) return
+        val index = c.currentMediaItemIndex
+        if (index !in 0 until c.mediaItemCount) return
+        val tracks = ArrayList<Track>(c.mediaItemCount)
+        for (i in 0 until c.mediaItemCount) tracks.add(trackFromMediaItem(c.getMediaItemAt(i)))
+        val position = c.currentPosition.coerceAtLeast(0L)
+        val anchorId = styleAnchor?.id
+        viewModelScope.launch(Dispatchers.IO) {
+            store.savePlayback(tracks, index, position, anchorId)
+        }
+    }
+
+    private fun restorePlayback(c: MediaController) {
+        if (restoringPlayback) return
+        restoringPlayback = true
+        viewModelScope.launch {
+            var restored = false
+            try {
+                val snap = withContext(Dispatchers.IO) { store.loadPlayback() }
+                if (snap != null && snap.tracks.isNotEmpty()) {
+                    withContext(Dispatchers.Main.immediate) {
+                        if (_controller.value === c && c.mediaItemCount == 0) {
+                            trackById.clear()
+                            snap.tracks.forEach { trackById[it.id] = it }
+                            val items = snap.tracks.map { TrackMediaItem.toMediaItem(it) }
+                            val index = snap.index.coerceIn(0, items.lastIndex)
+                            c.setMediaItems(items, index, snap.positionMs)
+                            c.prepare()
+                            c.pause()
+                            styleAnchor = snap.anchorId?.let { id ->
+                                snap.tracks.firstOrNull { it.id == id }
+                            } ?: snap.tracks.getOrNull(index)
+                            sessionSeeds.clear()
+                            styleAnchor?.let { sessionSeeds.addLast(it) }
+                            _position.value = snap.positionMs
+                            refresh(c)
+                            restored = true
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                restoringPlayback = false
+            }
+            if (restored) persistPlayback()
         }
     }
 

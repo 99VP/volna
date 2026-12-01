@@ -22,6 +22,13 @@ class MusicFilterTest {
     }
 
     @Test
+    fun titleFamilyGroupsSameFirstWord() {
+        assertEquals("крест", MusicFilter.titleFamily("Крест"))
+        assertEquals("крест", MusicFilter.titleFamily("Крест и меч"))
+        assertFalse(MusicFilter.titleFamily("Крест") == MusicFilter.titleFamily("Пламя"))
+    }
+
+    @Test
     fun cautiousDedupeKeepsLiveAndRemix() {
         val base = "Artist - Song (Official Video)"
         assertTrue(MusicFilter.sameSongCautious(base, "Artist - Topic", "Song", "Artist"))
@@ -82,6 +89,19 @@ class MusicFilterTest {
     fun chineseTokensStayInQuery() {
         assertEquals(listOf("周杰伦", "晴天"), MusicFilter.queryTokens("周杰伦 晴天"))
         assertEquals(listOf("王菲"), MusicFilter.queryTokens("王菲"))
+    }
+
+    @Test
+    fun instrumentalHintsCoverDifferentGenres() {
+        assertTrue(MusicFilter.isInstrumentalText("Piano Theme"))
+        assertTrue(MusicFilter.isInstrumentalText("Guitar instrumental"))
+        assertTrue(MusicFilter.isInstrumentalText("Lofi chill beats"))
+        assertTrue(MusicFilter.isInstrumentalText("Orchestral soundtrack"))
+        assertTrue(MusicFilter.isInstrumentalText("No vocals ambient"))
+        assertTrue(MusicFilter.isInstrumentalText("纯音乐"))
+        assertFalse(MusicFilter.isInstrumentalText("Love song"))
+        assertFalse(MusicFilter.isInstrumentalText("Lost in the dark"))
+        assertFalse(MusicFilter.isInstrumentalText("Post Malone - Circles"))
     }
 
     @Test

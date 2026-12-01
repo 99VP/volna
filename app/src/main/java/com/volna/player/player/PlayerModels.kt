@@ -7,6 +7,7 @@ data class NowPlaying(
     val album: String,
     val artworkUri: String?,
     val isLocal: Boolean = false,
+    val isCopy: Boolean = false,
 )
 
 data class QueueEntry(
@@ -15,6 +16,7 @@ data class QueueEntry(
     val artist: String,
     val artworkUri: String?,
     val isLocal: Boolean = false,
+    val isCopy: Boolean = false,
 )
 
 data class TrendFolder(

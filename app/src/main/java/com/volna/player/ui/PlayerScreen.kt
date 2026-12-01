@@ -16,10 +16,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -82,12 +84,14 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.SubcomposeLayout
@@ -144,6 +148,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -155,6 +160,7 @@ fun PlayerScreen(vm: PlayerViewModel) {
     val isPlaying by vm.isPlaying.collectAsState()
     val position by vm.position.collectAsState()
     val duration by vm.duration.collectAsState()
+    val seekable by vm.seekable.collectAsState()
     val queue by vm.queue.collectAsState()
     val currentIndex by vm.currentIndex.collectAsState()
     val shuffle by vm.shuffle.collectAsState()
@@ -258,6 +264,7 @@ fun PlayerScreen(vm: PlayerViewModel) {
                 VolnaArtwork(
                     model = now?.artworkUri,
                     isLocal = current?.isLocal == true,
+                    isCopy = current?.isCopy == true,
                     modifier = Modifier
                         .fillMaxWidth(artFraction)
                         .aspectRatio(1f)
@@ -307,7 +314,13 @@ fun PlayerScreen(vm: PlayerViewModel) {
                         animating = similarLoading,
                         highlighted = similarLoading || similarActive,
                         enabled = current != null,
-                        onClick = { vm.addSimilarNow() },
+                        onClick = { vm.toggleSimilar() },
+                        modifier = Modifier.onGloballyPositioned {
+                            val center = it.boundsInRoot().center
+                            if (TipAnchors.stars.value != center) {
+                                TipAnchors.stars.value = center
+                            }
+                        },
                     )
                     AnimatedPlaylistButton(
                         added = inAnyPlaylist,
@@ -322,7 +335,7 @@ fun PlayerScreen(vm: PlayerViewModel) {
                     )
                 }
 
-                WaveSeekBar(position, duration, { vm.seekTo(it) })
+                WaveSeekBar(position, duration, seekable, { vm.seekTo(it) })
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(formatTime(position), style = MaterialTheme.typography.labelSmall)
                     Text(formatTime(duration), style = MaterialTheme.typography.labelSmall)
@@ -356,6 +369,7 @@ fun PlayerScreen(vm: PlayerViewModel) {
                     VolnaArtwork(
                         model = now?.artworkUri,
                         isLocal = current?.isLocal == true,
+                        isCopy = current?.isCopy == true,
                         modifier = Modifier.size(58.dp).clip(RoundedCornerShape(14.dp)),
                     )
                     Spacer(Modifier.weight(1f))
@@ -371,7 +385,7 @@ fun PlayerScreen(vm: PlayerViewModel) {
                         onClick = { vm.downloadCurrent() },
                     )
                 }
-                WaveSeekBar(position, duration, { vm.seekTo(it) }, compact = true)
+                WaveSeekBar(position, duration, seekable, { vm.seekTo(it) }, compact = true)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(formatTime(position), style = MaterialTheme.typography.labelSmall)
                     Text(formatTime(duration), style = MaterialTheme.typography.labelSmall)
@@ -557,6 +571,7 @@ private fun QueueRow(
         VolnaArtwork(
             model = entry.artworkUri,
             isLocal = entry.isLocal,
+            isCopy = entry.isCopy,
             modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)),
         )
         Spacer(Modifier.width(10.dp))
@@ -588,6 +603,7 @@ private fun QueueRow(
 private fun WaveSeekBar(
     positionMs: Long,
     durationMs: Long,
+    seekable: Boolean,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
@@ -605,42 +621,76 @@ private fun WaveSeekBar(
 
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
+    var pull by remember { mutableFloatStateOf(0f) }
     val duration = durationMs.coerceAtLeast(0L)
     val progress = if (duration > 0) (positionMs.toFloat() / duration).coerceIn(0f, 1f) else 0f
-    val shown = if (dragging) dragFraction else progress
+    val liveProgress = rememberUpdatedState(progress)
+    val settled by animateFloatAsState(
+        targetValue = if (dragging) dragFraction else progress,
+        animationSpec = if (dragging) {
+            tween(0)
+        } else {
+            spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 420f)
+        },
+        label = "seekSettle",
+    )
+    val shown = when {
+        dragging -> dragFraction
+        seekable -> progress
+        else -> settled
+    }
 
     Canvas(
         modifier = modifier
             .fillMaxWidth()
             .height(if (compact) 20.dp else 26.dp)
-            .pointerInput(duration) {
+            .pointerInput(duration, seekable) {
                 detectTapGestures { offset ->
-                    if (duration > 0) onSeek((offset.x / size.width * duration).toLong())
+                    if (duration > 0 && seekable) {
+                        onSeek(((offset.x / size.width).coerceIn(0f, 1f) * duration).toLong())
+                    }
                 }
             }
-            .pointerInput(duration) {
+            .pointerInput(duration, seekable) {
+                fun fraction(x: Float) = (x / size.width).coerceIn(0f, 1f)
+                fun elastic(raw: Float, base: Float) =
+                    (base + (raw - base) * 0.22f).coerceIn(0f, 1f)
+
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
+                        val raw = fraction(offset.x)
+                        val base = liveProgress.value
                         dragging = true
-                        dragFraction = (offset.x / size.width).coerceIn(0f, 1f)
+                        pull = abs(raw - base)
+                        dragFraction = if (seekable) raw else elastic(raw, base)
                     },
                     onHorizontalDrag = { change, _ ->
-                        dragFraction = (change.position.x / size.width).coerceIn(0f, 1f)
+                        val raw = fraction(change.position.x)
+                        val base = liveProgress.value
+                        pull = abs(raw - base)
+                        dragFraction = if (seekable) raw else elastic(raw, base)
                     },
                     onDragEnd = {
+                        val target = dragFraction
                         dragging = false
-                        if (duration > 0) onSeek((dragFraction * duration).toLong())
+                        pull = 0f
+                        if (seekable && duration > 0) onSeek((target * duration).toLong())
                     },
-                    onDragCancel = { dragging = false },
+                    onDragCancel = {
+                        dragging = false
+                        pull = 0f
+                    },
                 )
             },
     ) {
         val cy = size.height / 2f
         val playedX = size.width * shown
         val stroke = if (compact) 3f else 4f
+        // Если перемотка недоступна, полоса слегка подаётся за пальцем.
+        val stretch = if (!seekable) 1f + pull * 2.2f else 1f
 
         if (playedX > 1f) {
-            val amp = size.height * 0.2f
+            val amp = size.height * 0.2f * stretch
             val wavelength = 120f
             val fade = 40f
             val path = Path()

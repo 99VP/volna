@@ -145,6 +145,7 @@ object LocalLibrary {
         artworkUri = edit.artworkUri ?: track.artworkUri,
         trimStartMs = edit.trimStartMs.coerceAtLeast(0L),
         trimEndMs = edit.trimEndMs.coerceAtLeast(0L),
+        isCopy = edit.isCopy,
     )
 
     /**

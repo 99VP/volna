@@ -109,8 +109,9 @@ fun SimilarButton(
     highlighted: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    IconButton(onClick = onClick, enabled = enabled) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = modifier) {
         SimilarStars(
             animating = animating,
             highlighted = highlighted,

@@ -1,6 +1,5 @@
 package com.volna.player.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,10 +10,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -23,6 +20,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -30,30 +28,26 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.volna.player.R
 import com.volna.player.data.Track
 import com.volna.player.player.PlayerViewModel
 
-private data class MoodCard(
+internal data class MoodCard(
     val id: String,
     val title: String,
     val subtitle: String,
@@ -61,7 +55,7 @@ private data class MoodCard(
     val colors: List<Color>,
 )
 
-private val MOODS = listOf(
+internal val PODBOR_MOODS = listOf(
     MoodCard(
         "calm", "Спокойное", "Тихий вечер, без спешки",
         R.drawable.ic_mood_calm,
@@ -92,32 +86,47 @@ private val MOODS = listOf(
         R.drawable.ic_mood_night,
         listOf(Color(0xFF3B3557), Color(0xFF6A618F)),
     ),
+    MoodCard(
+        "noise", "Шум", "Море, дождь, лес",
+        R.drawable.ic_mood_instrumental,
+        listOf(Color(0xFF2E5E63), Color(0xFF6FA8A3)),
+    ),
+    MoodCard(
+        "horror", "Страшное", "Хоррор и тревожные звуки",
+        R.drawable.ic_mood_sad,
+        listOf(Color(0xFF3A2436), Color(0xFF7A3B5C)),
+    ),
+    MoodCard(
+        "phonk", "Фонк", "Новый и вирусный",
+        R.drawable.ic_mood_energy,
+        listOf(Color(0xFF5B2E88), Color(0xFF9B6BD6)),
+    ),
 )
 
-private val FEEDS = listOf(
+internal val PODBOR_FEEDS = listOf(
     MoodCard(
         "charts", "Чарты", "то, что слушают",
         R.drawable.ic_trending,
-        listOf(Color(0xFF3D5A80), Color(0xFF6D8FB5)),
+        listOf(Color(0xFF1F6F78), Color(0xFF56A7A5)),
     ),
     MoodCard(
         "trending", "Тренды", "новое в музыке",
         R.drawable.ic_wave,
-        listOf(Color(0xFFB05A32), Color(0xFFD9925E)),
+        listOf(Color(0xFF8A6A1F), Color(0xFFD6B25A)),
     ),
 )
 
+internal fun podborMoodCard(id: String?): MoodCard? =
+    PODBOR_MOODS.firstOrNull { it.id == id }
+
+internal fun podborFeedCard(id: String?): MoodCard? =
+    PODBOR_FEEDS.firstOrNull { it.id == id }
+
 @Composable
-fun MoodHubScreen(vm: PlayerViewModel, onOpenFeed: (String) -> Unit) {
-    var selected by remember { mutableStateOf<MoodCard?>(null) }
-    if (selected != null) {
-        BackHandler { selected = null }
-    }
-    val mood = selected
-    if (mood != null) {
-        MoodTracksScreen(vm, mood, onBack = { selected = null })
-        return
-    }
+fun MoodHubScreen(
+    onOpenFeed: (String) -> Unit,
+    onOpenMood: (String) -> Unit,
+) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
         modifier = Modifier.fillMaxSize(),
@@ -125,7 +134,7 @@ fun MoodHubScreen(vm: PlayerViewModel, onOpenFeed: (String) -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        items(FEEDS, key = { it.id }) { item ->
+        items(PODBOR_FEEDS, key = { it.id }) { item ->
             MoodCardView(item) { onOpenFeed(item.id) }
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
@@ -135,8 +144,8 @@ fun MoodHubScreen(vm: PlayerViewModel, onOpenFeed: (String) -> Unit) {
                 modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
             )
         }
-        items(MOODS, key = { it.id }) { item ->
-            MoodCardView(item) { selected = item }
+        items(PODBOR_MOODS, key = { it.id }) { item ->
+            MoodCardView(item) { onOpenMood(item.id) }
         }
     }
 }
@@ -196,89 +205,49 @@ private fun MoodCardView(mood: MoodCard, onClick: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MoodTracksScreen(vm: PlayerViewModel, mood: MoodCard, onBack: () -> Unit) {
+internal fun MoodTracksScreen(vm: PlayerViewModel, mood: MoodCard) {
     val tracksMap by vm.moodTracks.collectAsState()
     val loading by vm.moodLoading.collectAsState()
     val tracks = tracksMap[mood.id].orEmpty()
     val isLoading = mood.id in loading
     LaunchedEffect(mood.id) { vm.loadMood(mood.id) }
-    BackHandler { onBack() }
 
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding(),
+        PullToRefreshBox(
+            isRefreshing = isLoading && tracks.isNotEmpty(),
+            onRefresh = { vm.loadMood(mood.id, force = true) },
+            state = rememberPullToRefreshState(),
+            modifier = Modifier.fillMaxSize(),
         ) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Назад")
-                }
-                Box(
-                    Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Brush.linearGradient(mood.colors)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painterResource(mood.icon),
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(21.dp),
-                    )
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(mood.title, style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        mood.subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                IconButton(onClick = { vm.loadMood(mood.id, force = true) }, enabled = !isLoading) {
-                    Icon(
-                        painterResource(R.drawable.ic_refresh),
-                        contentDescription = "Обновить",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            PullToRefreshBox(
-                isRefreshing = isLoading,
-                onRefresh = { vm.loadMood(mood.id, force = true) },
-                state = rememberPullToRefreshState(),
-                modifier = Modifier.weight(1f),
-            ) {
+            LazyColumn(Modifier.fillMaxSize()) {
                 when {
-                    isLoading && tracks.isEmpty() -> Box(Modifier.fillMaxSize())
-                    tracks.isEmpty() -> Column(
-                        Modifier.fillMaxSize(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Text(
-                            "Пока не нашёл треки под это настроение",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        IconButton(onClick = { vm.loadMood(mood.id, force = true) }) {
-                            Icon(
-                                painterResource(R.drawable.ic_refresh),
-                                contentDescription = "Обновить",
-                                tint = MaterialTheme.colorScheme.primary,
+                    isLoading && tracks.isEmpty() -> item {
+                        Box(Modifier.fillParentMaxSize(), Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                    tracks.isEmpty() -> item {
+                        Column(
+                            Modifier.fillParentMaxSize().padding(horizontal = 32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Text(
+                                "Пока ничего не нашлось для этого настроения",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "Потяни вниз, чтобы обновить",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                                textAlign = TextAlign.Center,
                             )
                         }
                     }
-                    else -> LazyColumn(Modifier.fillMaxSize()) {
+                    else -> {
                         item {
                             Row(
                                 Modifier.padding(horizontal = 4.dp),

@@ -19,8 +19,11 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,9 +38,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -54,14 +60,20 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -69,10 +81,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.volna.player.R
+import com.volna.player.data.LibraryTransferOptions
 import com.volna.player.data.MediaFiles
 import com.volna.player.data.Playlist
 import com.volna.player.data.Track
 import com.volna.player.player.PlayerViewModel
+import kotlinx.coroutines.launch
 
 /**
  * «Файлы»: локальная музыка, избранное/история и плейлисты.
@@ -85,9 +99,12 @@ fun FilesScreen(
     onPlaylistDetail: (Boolean, String?) -> Unit,
     onSearch: () -> Unit,
     onWatch: () -> Unit,
+    onOpenWave: () -> Unit,
 ) {
-    var tab by remember { mutableIntStateOf(0) }
+    val tabsPager = rememberPagerState(initialPage = 1) { 3 }
+    val scope = rememberCoroutineScope()
     var playlistOpen by remember { mutableStateOf(false) }
+    var swipe by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(active) {
         if (!active) {
@@ -96,18 +113,46 @@ fun FilesScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
+    val swipeModifier = if (playlistOpen) {
+        Modifier
+    } else {
+        Modifier.pointerInput(tabsPager.currentPage) {
+            detectHorizontalDragGestures(
+                onDragStart = { swipe = 0f },
+                onHorizontalDrag = { _, amount -> swipe += amount },
+                onDragEnd = {
+                    if (swipe < -70f) {
+                        if (tabsPager.currentPage < 2) {
+                            scope.launch {
+                                tabsPager.animateScrollToPage(tabsPager.currentPage + 1)
+                            }
+                        } else {
+                            onOpenWave()
+                        }
+                    } else if (swipe > 70f && tabsPager.currentPage > 0) {
+                        scope.launch {
+                            tabsPager.animateScrollToPage(tabsPager.currentPage - 1)
+                        }
+                    }
+                    swipe = 0f
+                },
+                onDragCancel = { swipe = 0f },
+            )
+        }
+    }
+
+    Column(Modifier.fillMaxSize().then(swipeModifier)) {
         if (!playlistOpen) {
             TabRow(
-                selectedTabIndex = tab,
+                selectedTabIndex = tabsPager.currentPage,
                 containerColor = MaterialTheme.colorScheme.background,
                 contentColor = MaterialTheme.colorScheme.primary,
             ) {
                 listOf("Локальная", "Музыка", "Плейлисты").forEachIndexed { index, title ->
                     Tab(
-                        selected = tab == index,
+                        selected = tabsPager.currentPage == index,
                         onClick = {
-                            tab = index
+                            scope.launch { tabsPager.animateScrollToPage(index) }
                             if (index != 2) onPlaylistDetail(false, null)
                         },
                         text = { Text(title, maxLines = 1, style = MaterialTheme.typography.labelLarge) },
@@ -115,19 +160,25 @@ fun FilesScreen(
                 }
             }
         }
-        when (tab) {
-            0 -> LocalTab(vm)
-            1 -> MusicTab(vm)
-            else -> PlaylistsTab(
-                vm = vm,
-                active = active,
-                onDetailChange = { open, name ->
-                    playlistOpen = open
-                    onPlaylistDetail(open, name)
-                },
-                onSearch = onSearch,
-                onWatch = onWatch,
-            )
+        HorizontalPager(
+            state = tabsPager,
+            modifier = Modifier.weight(1f),
+            userScrollEnabled = false,
+        ) { page ->
+            when (page) {
+                0 -> LocalTab(vm)
+                1 -> MusicTab(vm)
+                else -> PlaylistsTab(
+                    vm = vm,
+                    active = active,
+                    onDetailChange = { open, name ->
+                        playlistOpen = open
+                        onPlaylistDetail(open, name)
+                    },
+                    onSearch = onSearch,
+                    onWatch = onWatch,
+                )
+            }
         }
     }
 }
@@ -269,10 +320,15 @@ private fun LocalTab(vm: PlayerViewModel) {
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
-                if (hidden.isNotEmpty()) {
-                    TextButton(onClick = { showHidden = !showHidden }) {
-                        Text(if (showHidden) "Скрыть скрытые" else "Скрытые · ${hidden.size}")
-                    }
+                IconButton(
+                    onClick = { vm.playTracks(filtered, 0) },
+                    enabled = filtered.isNotEmpty(),
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_play),
+                        contentDescription = "Играть",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
                 }
             }
         }
@@ -290,17 +346,24 @@ private fun LocalTab(vm: PlayerViewModel) {
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
         }
-        if (showHidden && hidden.isNotEmpty()) {
+        if (hidden.isNotEmpty()) {
             item {
-                Text(
-                    "Скрытые",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                Spacer(Modifier.height(12.dp))
+                SectionHeader(
+                    title = "Скрытое · ${hidden.size}",
+                    onPlay = null,
+                    expanded = showHidden,
+                    onExpand = { showHidden = !showHidden },
                 )
             }
-            items(hidden, key = { "hidden-${it.id}" }) { track ->
-                HiddenTrackRow(track = track, onRestore = { vm.restoreLocal(track) })
-                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+            item {
+                CurtainReveal(expanded = showHidden, count = hidden.size) { i ->
+                    val track = hidden[i]
+                    Column {
+                        HiddenTrackRow(track = track, onRestore = { vm.restoreLocal(track) })
+                        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                    }
+                }
             }
         }
     }
@@ -347,6 +410,7 @@ private fun LocalTrackRow(
         VolnaArtwork(
             model = track.artworkUri,
             isLocal = true,
+            isCopy = track.isCopy,
             modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)),
         )
         Spacer(Modifier.width(12.dp))
@@ -387,6 +451,7 @@ private fun HiddenTrackRow(track: Track, onRestore: () -> Unit) {
         VolnaArtwork(
             model = track.artworkUri,
             isLocal = true,
+            isCopy = track.isCopy,
             modifier = Modifier.size(44.dp).clip(RoundedCornerShape(11.dp)),
         )
         Spacer(Modifier.width(12.dp))
@@ -411,8 +476,74 @@ private fun MusicTab(vm: PlayerViewModel) {
     var favExpanded by remember { mutableStateOf(false) }
     var histExpanded by remember { mutableStateOf(false) }
     var dislikedExpanded by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    var transferExport by remember { mutableStateOf<Boolean?>(null) }
+    var includeFavorites by remember { mutableStateOf(true) }
+    var includePlaylists by remember { mutableStateOf(true) }
+    var includeLocal by remember { mutableStateOf(false) }
+
+    fun transferOptions() = LibraryTransferOptions(
+        favorites = includeFavorites,
+        playlists = includePlaylists,
+        local = includeLocal,
+    )
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            val ok = runCatching {
+                val text = vm.exportLibrary(transferOptions())
+                context.contentResolver.openOutputStream(uri)?.use {
+                    it.write(text.toByteArray(Charsets.UTF_8))
+                } ?: error("Нет доступа")
+            }.isSuccess
+            Toast.makeText(
+                context,
+                if (ok) "Экспортировано" else "Не удалось экспортировать",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            val ok = runCatching {
+                val text = context.contentResolver.openInputStream(uri)
+                    ?.bufferedReader()
+                    ?.use { it.readText() }
+                    ?: error("Не удалось прочитать файл")
+                vm.importLibrary(text, transferOptions())
+            }.isSuccess
+            Toast.makeText(
+                context,
+                if (ok) "Импортировано" else "Не удалось импортировать",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
 
     LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 4.dp, top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Перенос данных",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                TransferButtons(
+                    onExport = { transferExport = true },
+                    onImport = { transferExport = false },
+                )
+            }
+        }
         item {
             SectionHeader(
                 title = "Избранное · ${favorites.size}",
@@ -463,7 +594,7 @@ private fun MusicTab(vm: PlayerViewModel) {
         item {
             Spacer(Modifier.height(12.dp))
             SectionHeader(
-                title = "История",
+                title = "История · ${if (history.size > 999) "999+" else history.size}",
                 onPlay = null,
                 action = if (history.isNotEmpty()) {
                     { TextButton(onClick = { vm.clearHistory() }) { Text("Очистить") } }
@@ -514,7 +645,7 @@ private fun MusicTab(vm: PlayerViewModel) {
                 title = "Дизлайкнутые · ${dislikedTracks.size}",
                 onPlay = null,
                 expanded = dislikedExpanded,
-                onExpand = if (dislikedTracks.size > 3) {
+                onExpand = if (dislikedTracks.isNotEmpty()) {
                     { dislikedExpanded = !dislikedExpanded }
                 } else {
                     null
@@ -524,33 +655,168 @@ private fun MusicTab(vm: PlayerViewModel) {
         if (dislikedTracks.isEmpty()) {
             item { EmptyHint("Пока нет дизлайков") }
         } else {
-            itemsIndexed(dislikedTracks.take(3)) { index, track ->
-                SimpleTrackRow(
-                    track = track,
-                    onClick = { vm.playTracks(dislikedTracks, index) },
-                    onRemove = { vm.toggleDislike(track) },
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-            }
-            if (dislikedTracks.size > 3) {
-                item {
-                    CurtainReveal(
-                        expanded = dislikedExpanded,
-                        count = dislikedTracks.size - 3,
-                    ) { i ->
-                        val track = dislikedTracks[i + 3]
-                        Column {
-                            SimpleTrackRow(
-                                track = track,
-                                onClick = { vm.playTracks(dislikedTracks, i + 3) },
-                                onRemove = { vm.toggleDislike(track) },
-                            )
-                            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                        }
+            item {
+                CurtainReveal(
+                    expanded = dislikedExpanded,
+                    count = dislikedTracks.size,
+                ) { i ->
+                    val track = dislikedTracks[i]
+                    Column {
+                        SimpleTrackRow(
+                            track = track,
+                            onClick = { vm.playTracks(dislikedTracks, i) },
+                            onRemove = { vm.toggleDislike(track) },
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
                     }
                 }
             }
         }
+    }
+
+    transferExport?.let { export ->
+        AlertDialog(
+            onDismissRequest = { transferExport = null },
+            title = { Text(if (export) "Экспорт" else "Импорт") },
+            text = {
+                Column {
+                    Text(
+                        "Что перенести",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TransferCheck("Избранное", includeFavorites) {
+                        includeFavorites = it
+                    }
+                    TransferCheck("Плейлисты", includePlaylists) {
+                        includePlaylists = it
+                    }
+                    TransferCheck("Локальные теги", includeLocal) {
+                        includeLocal = it
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        transferExport = null
+                        if (export) {
+                            exportLauncher.launch("volna-backup.json")
+                        } else {
+                            importLauncher.launch(
+                                arrayOf("application/json", "text/plain"),
+                            )
+                        }
+                    },
+                    enabled = includeFavorites || includePlaylists || includeLocal,
+                ) {
+                    Text(if (export) "Экспортировать" else "Импортировать")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { transferExport = null }) { Text("Отмена") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun TransferCheck(
+    label: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable { onChange(!checked) }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = checked, onCheckedChange = onChange)
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun TransferButtons(onExport: () -> Unit, onImport: () -> Unit) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TransferButton(up = true, label = "Экспорт", onClick = onExport)
+        TransferButton(up = false, label = "Импорт", onClick = onImport)
+    }
+}
+
+@Composable
+private fun TransferButton(up: Boolean, label: String, onClick: () -> Unit) {
+    val color = MaterialTheme.colorScheme.primary
+    Column(
+        Modifier
+            .width(82.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            .clickable(onClickLabel = label, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Canvas(Modifier.size(24.dp, 20.dp)) {
+            val w = size.width
+            val h = size.height
+            val cx = w / 2f
+            val stroke = 1.8.dp.toPx()
+            drawLine(
+                color = color,
+                start = Offset(w * 0.18f, h - 1.dp.toPx()),
+                end = Offset(w * 0.82f, h - 1.dp.toPx()),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
+            val top = h * 0.18f
+            val bottom = h * 0.76f
+            if (up) {
+                drawLine(color, Offset(cx, bottom), Offset(cx, top), stroke, StrokeCap.Round)
+                drawLine(
+                    color,
+                    Offset(cx, top),
+                    Offset(cx - 4.5.dp.toPx(), top + 7.dp.toPx()),
+                    stroke,
+                    StrokeCap.Round,
+                )
+                drawLine(
+                    color,
+                    Offset(cx, top),
+                    Offset(cx + 4.5.dp.toPx(), top + 7.dp.toPx()),
+                    stroke,
+                    StrokeCap.Round,
+                )
+            } else {
+                drawLine(color, Offset(cx, top), Offset(cx, bottom), stroke, StrokeCap.Round)
+                drawLine(
+                    color,
+                    Offset(cx, bottom),
+                    Offset(cx - 4.5.dp.toPx(), bottom - 7.dp.toPx()),
+                    stroke,
+                    StrokeCap.Round,
+                )
+                drawLine(
+                    color,
+                    Offset(cx, bottom),
+                    Offset(cx + 4.5.dp.toPx(), bottom - 7.dp.toPx()),
+                    stroke,
+                    StrokeCap.Round,
+                )
+            }
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -563,12 +829,27 @@ private fun SectionHeader(
     onExpand: (() -> Unit)? = null,
 ) {
     Row(
-        Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 4.dp),
+        Modifier
+            .fillMaxWidth()
+            .then(
+                if (onExpand != null) {
+                    Modifier.clickable(onClick = onExpand)
+                } else {
+                    Modifier
+                },
+            )
+            .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
         if (onPlay != null) {
-            TextButton(onClick = onPlay) { Text("Играть") }
+            IconButton(onClick = onPlay) {
+                Icon(
+                    painterResource(R.drawable.ic_play),
+                    contentDescription = "Играть",
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
         }
         action?.invoke()
         if (onExpand != null) {
@@ -599,6 +880,7 @@ private fun SimpleTrackRow(
         VolnaArtwork(
             model = track.artworkUri,
             isLocal = track.isLocal,
+            isCopy = track.isCopy,
             modifier = Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)),
         )
         Spacer(Modifier.width(12.dp))
@@ -818,11 +1100,17 @@ private fun PlaylistDetail(
                 Icon(painterResource(R.drawable.ic_search), contentDescription = "Поиск")
             }
         }
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-            Button(
+        Row(Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
+            IconButton(
                 onClick = { vm.playPlaylist(playlist) },
                 enabled = playlist.tracks.isNotEmpty(),
-            ) { Text("Играть") }
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_play),
+                    contentDescription = "Играть",
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
         }
         if (playlist.tracks.isEmpty()) {
             EmptyHint("Плейлист пуст. Добавьте треки кнопкой «+» в плеере.")
@@ -857,6 +1145,7 @@ private fun PlaylistTrackRow(
         VolnaArtwork(
             model = track.artworkUri,
             isLocal = track.isLocal,
+            isCopy = track.isCopy,
             modifier = Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)),
         )
         Spacer(Modifier.width(12.dp))

@@ -9,7 +9,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -66,11 +68,14 @@ import androidx.compose.ui.window.DialogProperties
 import com.volna.player.R
 import com.volna.player.data.MediaFiles
 import com.volna.player.data.Track
+import com.volna.player.data.audiblePosition
+import com.volna.player.data.removedIntervals
 import com.volna.player.player.PlayerViewModel
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import kotlin.random.Random
 
 @Composable
@@ -124,16 +129,23 @@ fun LocalEditorScreen(
         }
     }
 
-    LaunchedEffect(playing, player, trimStart, trimEnd) {
+    LaunchedEffect(playing, player, trimStart, trimEnd, cuts) {
         while (playing && player != null) {
             val p = player ?: break
-            position = p.currentPosition.toLong()
-            if (trimEnd > trimStart && position >= trimEnd) {
+            val current = p.currentPosition.toLong()
+            if (trimEnd > trimStart && current >= trimEnd) {
                 p.pause()
                 playing = false
                 p.seekTo(trimStart.toInt())
                 position = trimStart
                 break
+            }
+            val audible = audiblePosition(current, trimStart, trimEnd, cuts)
+            if (audible != current) {
+                p.seekTo(audible.toInt())
+                position = audible
+            } else {
+                position = current
             }
             delay(180)
         }
@@ -241,14 +253,33 @@ fun LocalEditorScreen(
                                     CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
                                     Spacer(Modifier.width(6.dp))
                                 }
-                                Text("Подобрать")
+                                Text("Подобрать автора")
                             }
                         }
                     }
                 }
 
                 Spacer(Modifier.height(16.dp))
-                Text("Прослушать", style = MaterialTheme.typography.titleSmall)
+                TextButton(
+                    onClick = {
+                        val p = player ?: return@TextButton
+                        if (playing) {
+                            p.pause()
+                            playing = false
+                        } else {
+                            val start = audiblePosition(position, trimStart, trimEnd, cuts)
+                            if (start != position) {
+                                p.seekTo(start.toInt())
+                                position = start
+                            }
+                            p.start()
+                            playing = true
+                        }
+                    },
+                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+                ) {
+                    Text(if (playing) "Пауза" else "Прослушать")
+                }
                 Spacer(Modifier.height(6.dp))
                 if (duration <= 0L) {
                     Text(
@@ -274,6 +305,27 @@ fun LocalEditorScreen(
                             val minEnd = (trimStart + 1000L).coerceAtMost(duration)
                             trimEnd = value.coerceIn(minEnd, duration)
                         },
+                        onCutAdd = { cut ->
+                            if (cut > trimStart + 1000L &&
+                                cut < trimEnd - 1000L &&
+                                cuts.none { abs(it - cut) < 1000L }
+                            ) {
+                                cuts = (cuts + cut).distinct().sorted()
+                            }
+                        },
+                        onCutMove = { index, cut ->
+                            val updated = cuts.toMutableList()
+                            if (index in updated.indices) {
+                                updated[index] = cut.coerceIn(
+                                    trimStart + 1000L,
+                                    (trimEnd - 1000L).coerceAtLeast(trimStart + 1000L),
+                                )
+                                cuts = updated.sorted()
+                            }
+                        },
+                        onCutRemove = { index ->
+                            cuts = cuts.filterIndexed { i, _ -> i != index }
+                        },
                     )
                     Row(
                         Modifier.fillMaxWidth(),
@@ -282,84 +334,21 @@ fun LocalEditorScreen(
                         Text(fmt(trimStart), style = MaterialTheme.typography.labelSmall)
                         Text(fmt(trimEnd), style = MaterialTheme.typography.labelSmall)
                     }
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(
-                            onClick = {
-                                val p = player ?: return@IconButton
-                                if (playing) {
-                                    p.pause()
-                                    playing = false
-                                } else {
-                                    if (position < trimStart || position >= trimEnd) {
-                                        p.seekTo(trimStart.toInt())
-                                        position = trimStart
-                                    }
-                                    p.start()
-                                    playing = true
-                                }
-                            },
-                        ) {
-                            Icon(
-                                painterResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play),
-                                contentDescription = "Играть",
-                            )
-                        }
-                        LineSlider(
-                            value = position.coerceIn(0L, duration).toFloat(),
-                            valueRange = 0f..duration.toFloat(),
-                            onValueChange = {
-                                position = it.toLong()
-                                player?.seekTo(position.toInt())
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(
-                            onClick = {
-                                val cut = position.coerceIn(trimStart, trimEnd)
-                                if (cut > trimStart && cut < trimEnd) {
-                                    cuts = (cuts + cut).distinct().sorted()
-                                }
-                            },
-                            enabled = duration > 0 &&
-                                position > trimStart + 1000L &&
-                                position < trimEnd - 1000L,
-                        ) { Text("Флажок") }
-                    }
+                    LineSlider(
+                        value = position.coerceIn(0L, duration).toFloat(),
+                        valueRange = 0f..duration.toFloat(),
+                        onValueChange = {
+                            position = it.toLong()
+                            player?.seekTo(position.toInt())
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(fmt(position), style = MaterialTheme.typography.labelSmall)
                         Text(fmt(duration), style = MaterialTheme.typography.labelSmall)
-                    }
-                    if (cuts.isNotEmpty()) {
-                        Text(
-                            "Флажки делят трек на части при нарезке",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        cuts.forEachIndexed { index, cut ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    "Флажок ${index + 1}: ${fmt(cut)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                IconButton(
-                                    onClick = { cuts = cuts.filterNot { it == cut } },
-                                ) {
-                                    Icon(
-                                        painterResource(R.drawable.ic_close),
-                                        contentDescription = "Убрать флажок",
-                                        modifier = Modifier.size(16.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
 
@@ -392,7 +381,17 @@ fun LocalEditorScreen(
                     }
                     OutlinedButton(
                         onClick = {
-                            if (cuts.isEmpty()) {
+                            if (cuts.size >= 2) {
+                                vm.createLocalCut(
+                                    track = track,
+                                    title = title,
+                                    artist = artist,
+                                    artworkUri = cover,
+                                    trimStartMs = trimStart,
+                                    trimEndMs = trimEnd,
+                                    flagsMs = cuts,
+                                )
+                            } else {
                                 vm.createLocalCopy(
                                     track = track,
                                     title = title,
@@ -400,16 +399,6 @@ fun LocalEditorScreen(
                                     artworkUri = cover,
                                     trimStartMs = trimStart,
                                     trimEndMs = trimEnd,
-                                )
-                            } else {
-                                vm.createLocalSlices(
-                                    track = track,
-                                    title = title,
-                                    artist = artist,
-                                    artworkUri = cover,
-                                    trimStartMs = trimStart,
-                                    trimEndMs = trimEnd,
-                                    cutsMs = cuts,
                                 )
                             }
                             onClose()
@@ -422,7 +411,7 @@ fun LocalEditorScreen(
                             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                         } else {
                             Text(
-                                if (cuts.isEmpty()) "Создать копию" else "Нарезать",
+                                if (cuts.size >= 2) "Вырезать" else "Создать копию",
                                 maxLines = 1,
                                 softWrap = false,
                                 fontSize = 13.sp,
@@ -450,19 +439,25 @@ private fun WaveformTrim(
     positionMs: Long,
     onTrimStart: (Long) -> Unit,
     onTrimEnd: (Long) -> Unit,
+    onCutAdd: (Long) -> Unit,
+    onCutMove: (Int, Long) -> Unit,
+    onCutRemove: (Int) -> Unit,
 ) {
     val accent = MaterialTheme.colorScheme.primary
     val flag = MaterialTheme.colorScheme.error
+    val removedColor = Color.Gray.copy(alpha = 0.38f)
     val muted = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
     val bg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
     val grid = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f)
     val progress = if (durationMs > 0) positionMs.toFloat() / durationMs else 0f
-    var dragging by remember { mutableStateOf(-1) }
     val startF = if (durationMs > 0) trimStartMs.toFloat() / durationMs else 0f
     val endF = if (durationMs > 0) trimEndMs.toFloat() / durationMs else 1f
     val liveStart by rememberUpdatedState(startF)
     val liveEnd by rememberUpdatedState(endF)
     val liveDuration by rememberUpdatedState(durationMs)
+    val liveCuts by rememberUpdatedState(cutsMs)
+    var zoom by remember(durationMs) { mutableFloatStateOf(1f) }
+    var viewStart by remember(durationMs) { mutableFloatStateOf(0f) }
 
     Canvas(
         Modifier
@@ -471,33 +466,163 @@ private fun WaveformTrim(
             .clip(RoundedCornerShape(16.dp))
             .background(bg)
             .pointerInput(Unit) {
-                detectHorizontalDragGestures(
-                    onDragStart = { offset ->
-                        val sx = size.width * liveStart
-                        val ex = size.width * liveEnd
-                        dragging = if (abs(offset.x - sx) <= abs(offset.x - ex)) 0 else 1
-                    },
-                    onDragEnd = { dragging = -1 },
-                    onDragCancel = { dragging = -1 },
-                    onHorizontalDrag = { change, _ ->
-                        val duration = liveDuration
-                        if (duration <= 0L) return@detectHorizontalDragGestures
-                        val f = (change.position.x / size.width).coerceIn(0f, 1f)
-                        val ms = (f * duration).toLong()
-                        if (dragging == 0) onTrimStart(ms) else onTrimEnd(ms)
-                    },
-                )
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val w = size.width.toFloat()
+                    val duration = liveDuration
+                    if (w <= 0f || duration <= 0L) return@awaitEachGesture
+                    val touch = 26.dp.toPx()
+                    val startMs = (liveStart * duration).toLong()
+                    val endMs = (liveEnd * duration).toLong()
+
+                    fun xOf(ms: Long): Float {
+                        val f = ms.toFloat() / duration
+                        return ((f - viewStart) * zoom) * w
+                    }
+
+                    fun msOf(x: Float): Long {
+                        val f = viewStart + (x / w).coerceIn(0f, 1f) / zoom
+                        return (f * duration).toLong().coerceIn(0L, duration)
+                    }
+
+                    val cuts = liveCuts
+                    val startPx = xOf(startMs)
+                    val endPx = xOf(endMs)
+                    val cutXs = cuts.map { xOf(it) }
+                    val cutIndex = cutXs.indices
+                        .minByOrNull { abs(cutXs[it] - down.position.x) }
+                        ?.takeIf { abs(cutXs[it] - down.position.x) <= touch }
+                    val target = when {
+                        cutIndex != null -> 100 + cutIndex
+                        abs(down.position.x - startPx) <= touch &&
+                            abs(down.position.x - startPx) <= abs(down.position.x - endPx) -> 0
+                        abs(down.position.x - endPx) <= touch -> 1
+                        else -> -1
+                    }
+
+                    var moved = false
+                    var multi = false
+                    var cutValue = cutIndex?.let { cuts[it] }
+                    val initialView = viewStart
+                    var lastCentroid = down.position
+                    var lastDistance = 0f
+                    var pointer = down
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) break
+                        if (pressed.size >= 2) {
+                            multi = true
+                            moved = true
+                            val a = pressed[0].position
+                            val b = pressed[1].position
+                            val centroid = Offset(
+                                (a.x + b.x) / 2f,
+                                (a.y + b.y) / 2f,
+                            )
+                            val distance = sqrt(
+                                (b.x - a.x) * (b.x - a.x) +
+                                    (b.y - a.y) * (b.y - a.y),
+                            )
+                            if (lastDistance > 0f) {
+                                val scale = (distance / lastDistance).coerceIn(0.4f, 2.5f)
+                                val newZoom = (zoom * scale).coerceIn(1f, 8f)
+                                if (newZoom != zoom) {
+                                    val focus = viewStart + (centroid.x / w) / zoom
+                                    viewStart = (focus - (centroid.x / w) / newZoom)
+                                        .coerceIn(0f, 1f - 1f / newZoom)
+                                    zoom = newZoom
+                                }
+                                val panX = centroid.x - lastCentroid.x
+                                if (panX != 0f) {
+                                    viewStart = (viewStart - panX / (w * zoom))
+                                        .coerceIn(0f, 1f - 1f / zoom)
+                                }
+                            }
+                            lastCentroid = centroid
+                            lastDistance = distance
+                            pressed.forEach { it.consume() }
+                        } else if (!multi) {
+                            pointer = pressed[0]
+                            val dx = pointer.position.x - down.position.x
+                            val dy = pointer.position.y - down.position.y
+                            if (!moved &&
+                                (abs(dx) > viewConfiguration.touchSlop ||
+                                    abs(dy) > viewConfiguration.touchSlop)
+                            ) {
+                                moved = true
+                            }
+                            if (target >= 0 && abs(dx) > viewConfiguration.touchSlop) {
+                                val ms = msOf(pointer.position.x)
+                                when {
+                                    target == 0 -> onTrimStart(ms)
+                                    target == 1 -> onTrimEnd(ms)
+                                    else -> {
+                                        val index = target - 100
+                                        val old = cutValue ?: break
+                                        val lower = startMs + 1000L
+                                        val upper = endMs - 1000L
+                                        if (lower <= upper) {
+                                            val cut = ms.coerceIn(lower, upper)
+                                            val oldX = xOf(old)
+                                            val newX = xOf(cut)
+                                            val gap = 6.dp.toPx()
+                                            val left = minOf(oldX, newX) - gap
+                                            val right = maxOf(oldX, newX) + gap
+                                            val overlaps = liveCuts.indices.any { i ->
+                                                i != index && xOf(liveCuts[i]) in left..right
+                                            }
+                                            if (overlaps) {
+                                                // Линия коснулась соседней — убираем перетаскиваемую.
+                                                onCutRemove(index)
+                                                break
+                                            }
+                                            if (old != cut) {
+                                                onCutMove(index, cut)
+                                                cutValue = cut
+                                            }
+                                        }
+                                    }
+                                }
+                                pointer.consume()
+                            } else if (target == -1 && zoom > 1f &&
+                                abs(dx) > viewConfiguration.touchSlop
+                            ) {
+                                viewStart = (initialView - dx / (w * zoom))
+                                    .coerceIn(0f, 1f - 1f / zoom)
+                                pointer.consume()
+                            }
+                        }
+                    }
+                    if (!moved && !multi) {
+                        when {
+                            target >= 100 -> onCutRemove(target - 100)
+                            target == -1 -> {
+                                val ms = msOf(down.position.x)
+                                if (ms > startMs + 1000L && ms < endMs - 1000L) {
+                                    onCutAdd(ms)
+                                }
+                            }
+                        }
+                    }
+                }
             },
     ) {
         val w = size.width
         val h = size.height
         val pad = 10.dp.toPx()
-        val barW = (w - pad * 2f) / (bars.size * 1.7f)
         val mid = h / 2f
         val maxH = h * 0.34f
+        val visibleStart = viewStart
+        val visibleEnd = (viewStart + 1f / zoom).coerceAtMost(1f)
+
+        fun xAt(f: Float): Float = ((f - visibleStart) * zoom) * w
+
         val seconds = (durationMs / 1000L).coerceAtLeast(1L)
         for (s in 1 until seconds.toInt()) {
-            val gx = w * s / seconds.toFloat()
+            val f = s / seconds.toFloat()
+            if (f < visibleStart || f > visibleEnd) continue
+            val gx = xAt(f)
             drawLine(
                 color = grid,
                 start = Offset(gx, 0f),
@@ -505,12 +630,14 @@ private fun WaveformTrim(
                 strokeWidth = 1.dp.toPx(),
             )
         }
+        val baseBarW = (w - pad * 2f) / (bars.size * 1.7f)
+        val barW = (baseBarW * zoom).coerceAtMost(12.dp.toPx())
         for (i in bars.indices) {
-            val x = pad + i * (barW * 1.7f)
+            val f = i.toFloat() / bars.size
+            if (f < visibleStart - 0.01f || f > visibleEnd + 0.01f) continue
+            val x = xAt(f)
             val barH = (bars[i] * maxH).coerceAtLeast(3.dp.toPx())
-            val inRange = bars.size > 0 &&
-                (i.toFloat() / bars.size) >= startF &&
-                (i.toFloat() / bars.size) <= endF
+            val inRange = f >= startF && f <= endF
             drawLine(
                 color = if (inRange) accent else muted,
                 start = Offset(x, mid - barH),
@@ -519,60 +646,123 @@ private fun WaveformTrim(
                 cap = StrokeCap.Round,
             )
         }
-        val px = startF * w
-        val ex = endF * w
-        drawRect(
-            color = Color.Black.copy(alpha = 0.22f),
-            topLeft = Offset(0f, 0f),
-            size = Size(px.coerceAtLeast(0f), h),
-        )
-        drawRect(
-            color = Color.Black.copy(alpha = 0.22f),
-            topLeft = Offset(ex, 0f),
-            size = Size((w - ex).coerceAtLeast(0f), h),
-        )
-        drawLine(
-            color = accent,
-            start = Offset(px, 0f),
-            end = Offset(px, h),
-            strokeWidth = 2.dp.toPx(),
-        )
-        drawLine(
-            color = accent,
-            start = Offset(ex, 0f),
-            end = Offset(ex, h),
-            strokeWidth = 2.dp.toPx(),
-        )
-        drawCircle(accent, 5.dp.toPx(), Offset(px, h / 2f))
-        drawCircle(accent, 5.dp.toPx(), Offset(ex, h / 2f))
-        if (durationMs > 0L) {
-            for (cut in cutsMs) {
-                if (cut < trimStartMs || cut > trimEndMs) continue
-                val x = (cut.toFloat() / durationMs).coerceIn(0f, 1f) * w
+
+        val pxRaw = xAt(startF)
+        val exRaw = xAt(endF)
+        val leftEnd = pxRaw.coerceIn(0f, w)
+        if (leftEnd > 0f) {
+            drawRect(
+                color = Color.Black.copy(alpha = 0.22f),
+                topLeft = Offset(0f, 0f),
+                size = Size(leftEnd, h),
+            )
+        }
+        val rightStart = exRaw.coerceIn(0f, w)
+        if (rightStart < w) {
+            drawRect(
+                color = Color.Black.copy(alpha = 0.22f),
+                topLeft = Offset(rightStart, 0f),
+                size = Size(w - rightStart, h),
+            )
+        }
+        if (pxRaw in 0f..w) {
+            drawLine(
+                color = accent,
+                start = Offset(pxRaw, 0f),
+                end = Offset(pxRaw, h),
+                strokeWidth = 2.dp.toPx(),
+            )
+        }
+        if (exRaw in 0f..w) {
+            drawLine(
+                color = accent,
+                start = Offset(exRaw, 0f),
+                end = Offset(exRaw, h),
+                strokeWidth = 2.dp.toPx(),
+            )
+        }
+
+        val handleW = 10.dp.toPx()
+        val handleH = 22.dp.toPx()
+        val grip = Color.White.copy(alpha = 0.85f)
+        val gripGap = 3.dp.toPx()
+        fun drawHandle(x: Float) {
+            if (x !in 0f..w) return
+            drawRoundRect(
+                color = accent,
+                topLeft = Offset(x - handleW / 2f, mid - handleH / 2f),
+                size = Size(handleW, handleH),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(handleW / 2f),
+            )
+            for (dy in listOf(-gripGap, 0f, gripGap)) {
                 drawLine(
-                    color = flag,
+                    color = grip,
+                    start = Offset(x - 2.5.dp.toPx(), mid + dy),
+                    end = Offset(x + 2.5.dp.toPx(), mid + dy),
+                    strokeWidth = 1.2.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+            }
+        }
+        drawHandle(pxRaw)
+        drawHandle(exRaw)
+
+        if (durationMs > 0L) {
+            for ((from, to) in removedIntervals(cutsMs)) {
+                val a = xAt(from.toFloat() / durationMs).coerceIn(0f, w)
+                val b = xAt(to.toFloat() / durationMs).coerceIn(0f, w)
+                if (b > a) {
+                    drawRect(
+                        color = removedColor,
+                        topLeft = Offset(a, 0f),
+                        size = Size(b - a, h),
+                    )
+                }
+            }
+            cutsMs.forEachIndexed { index, cut ->
+                val f = cut.toFloat() / durationMs
+                if (f < visibleStart || f > visibleEnd) return@forEachIndexed
+                val x = xAt(f)
+                val paired = index / 2 < cutsMs.size / 2
+                val color = if (paired) flag else flag.copy(alpha = 0.45f)
+                drawLine(
+                    color = color,
                     start = Offset(x, 0f),
                     end = Offset(x, h),
                     strokeWidth = 1.5.dp.toPx(),
                 )
-                drawCircle(flag, 3.5.dp.toPx(), Offset(x, 4.dp.toPx()))
+                val flagW = 13.dp.toPx()
+                val flagH = 12.dp.toPx()
+                val top = 4.dp.toPx()
+                val path = Path().apply {
+                    moveTo(x, top)
+                    lineTo(x + flagW, top + flagH / 2f)
+                    lineTo(x, top + flagH)
+                    close()
+                }
+                drawPath(path, color)
             }
         }
-        if (progress in startF..endF) {
+        if (progress in visibleStart..visibleEnd && progress in startF..endF) {
+            val x = xAt(progress)
             drawLine(
                 color = Color.White.copy(alpha = 0.9f),
-                start = Offset(progress * w, 0f),
-                end = Offset(progress * w, h),
+                start = Offset(x, 0f),
+                end = Offset(x, h),
                 strokeWidth = 1.5.dp.toPx(),
             )
         }
-        drawRoundRect(
-            color = accent.copy(alpha = 0.5f),
-            topLeft = Offset(px, 0f),
-            size = Size((ex - px).coerceAtLeast(0f), h),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(12.dp.toPx()),
-            style = Stroke(width = 1.dp.toPx()),
-        )
+        val left = pxRaw.coerceIn(0f, w)
+        val right = exRaw.coerceIn(0f, w)
+        if (right > left) {
+            drawRoundRect(
+                color = accent.copy(alpha = 0.5f),
+                topLeft = Offset(left, 0f),
+                size = Size(right - left, h),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(12.dp.toPx()),
+                style = Stroke(width = 1.dp.toPx()),
+            )
+        }
     }
 }
 

@@ -11,6 +11,26 @@ data class Playlist(
     var artworkUri: String? = null,
 )
 
+data class LibraryTransferOptions(
+    val favorites: Boolean = true,
+    val playlists: Boolean = true,
+    val local: Boolean = false,
+)
+
+data class LibraryImportResult(
+    val favorites: Int,
+    val playlists: Int,
+    val local: Int,
+)
+
+/** Последняя очередь и позиция: чтобы плеер не сбрасывался после смерти сервиса. */
+data class PlaybackSnapshot(
+    val tracks: List<Track>,
+    val index: Int,
+    val positionMs: Long,
+    val anchorId: String? = null,
+)
+
 /** Пользовательские правки локального файла: теги, обложка и границы. */
 data class LocalEdit(
     val title: String = "",
@@ -18,12 +38,14 @@ data class LocalEdit(
     val artworkUri: String? = null,
     val trimStartMs: Long = 0L,
     val trimEndMs: Long = 0L,
+    val isCopy: Boolean = false,
 )
 
 /** Локальное хранилище избранного и плейлистов (SharedPreferences + JSON). */
 class LibraryStore(context: Context) {
 
     private val prefs = context.getSharedPreferences("volna_library", Context.MODE_PRIVATE)
+    private val picks = PickCache(context)
 
     // ---- Избранное -------------------------------------------------------
 
@@ -42,8 +64,11 @@ class LibraryStore(context: Context) {
 
     // ---- Плейлисты -------------------------------------------------------
 
-    fun playlists(): List<Playlist> {
-        val raw = prefs.getString(KEY_PL, null) ?: return emptyList()
+    fun playlists(): List<Playlist> =
+        parsePlaylists(prefs.getString(KEY_PL, null))
+
+    private fun parsePlaylists(raw: String?): List<Playlist> {
+        if (raw.isNullOrBlank()) return emptyList()
         return try {
             val array = JSONArray(raw)
             (0 until array.length()).mapNotNull { i ->
@@ -156,8 +181,11 @@ class LibraryStore(context: Context) {
 
     // ---- Правки локальных треков -----------------------------------------
 
-    fun localEdits(): Map<String, LocalEdit> {
-        val raw = prefs.getString(KEY_LOCAL_EDITS, null) ?: return emptyMap()
+    fun localEdits(): Map<String, LocalEdit> =
+        parseLocalEdits(prefs.getString(KEY_LOCAL_EDITS, null))
+
+    private fun parseLocalEdits(raw: String?): Map<String, LocalEdit> {
+        if (raw.isNullOrBlank()) return emptyMap()
         return try {
             val obj = JSONObject(raw)
             val out = HashMap<String, LocalEdit>()
@@ -169,6 +197,7 @@ class LibraryStore(context: Context) {
                     artworkUri = o.optString("artworkUri").ifBlank { null },
                     trimStartMs = o.optLong("trimStartMs"),
                     trimEndMs = o.optLong("trimEndMs"),
+                    isCopy = o.optBoolean("isCopy"),
                 )
             }
             out
@@ -198,6 +227,7 @@ class LibraryStore(context: Context) {
                 put("artworkUri", edit.artworkUri ?: "")
                 put("trimStartMs", edit.trimStartMs)
                 put("trimEndMs", edit.trimEndMs)
+                put("isCopy", edit.isCopy)
             })
         }
         prefs.edit().putString(KEY_LOCAL_EDITS, obj.toString()).apply()
@@ -266,29 +296,199 @@ class LibraryStore(context: Context) {
             .apply()
     }
 
+    // ---- Перенос библиотеки ----------------------------------------------
+
+    fun exportData(options: LibraryTransferOptions): String {
+        val root = JSONObject()
+        root.put("app", "volna")
+        root.put("version", 1)
+        root.put("exportedAt", System.currentTimeMillis())
+        if (options.favorites) {
+            root.put("favorites", prefs.getString(KEY_FAV, "[]") ?: "[]")
+        }
+        if (options.playlists) {
+            root.put("playlists", prefs.getString(KEY_PL, "[]") ?: "[]")
+        }
+        if (options.local) {
+            root.put("localEdits", prefs.getString(KEY_LOCAL_EDITS, "{}") ?: "{}")
+            root.put("hiddenLocal", prefs.getString(KEY_HIDDEN_LOCAL, "[]") ?: "[]")
+        }
+        return root.toString(2)
+    }
+
+    fun importData(text: String, options: LibraryTransferOptions): LibraryImportResult {
+        val root = JSONObject(text)
+        var favoritesAdded = 0
+        var playlistsAdded = 0
+        var localAdded = 0
+
+        if (options.favorites) {
+            val incoming = parseTracks(root.optString("favorites"))
+            val current = favorites().toMutableList()
+            for (track in incoming) {
+                if (current.none { sameTrack(it, track) }) {
+                    current.add(track)
+                    favoritesAdded++
+                }
+            }
+            prefs.edit().putString(KEY_FAV, tracksToJson(current).toString()).apply()
+        }
+
+        if (options.playlists) {
+            val incoming = parsePlaylists(root.optString("playlists"))
+            val current = playlists().toMutableList()
+            for (playlist in incoming) {
+                if (playlist.name.isBlank()) continue
+                val existing = current.firstOrNull { it.id == playlist.id }
+                    ?: current.firstOrNull { it.name.equals(playlist.name, true) }
+                if (existing == null) {
+                    current.add(
+                        Playlist(
+                            id = playlist.id.ifBlank {
+                                java.util.UUID.randomUUID().toString()
+                            },
+                            name = playlist.name,
+                            tracks = playlist.tracks.toMutableList(),
+                            artworkUri = playlist.artworkUri,
+                        ),
+                    )
+                    playlistsAdded++
+                } else {
+                    for (track in playlist.tracks) {
+                        if (existing.tracks.none { sameTrack(it, track) }) {
+                            existing.tracks.add(track)
+                            playlistsAdded++
+                        }
+                    }
+                    if (existing.artworkUri.isNullOrBlank() &&
+                        !playlist.artworkUri.isNullOrBlank()
+                    ) {
+                        existing.artworkUri = playlist.artworkUri
+                    }
+                }
+            }
+            savePlaylists(current)
+        }
+
+        if (options.local) {
+            val incoming = parseLocalEdits(root.optString("localEdits"))
+            val current = localEdits().toMutableMap()
+            for ((uri, edit) in incoming) {
+                current[uri] = edit
+                localAdded++
+            }
+            saveLocalEdits(current)
+
+            val incomingHidden = parseTracks(root.optString("hiddenLocal"))
+            val currentHidden = hiddenLocal().toMutableList()
+            for (track in incomingHidden) {
+                if (currentHidden.none { it.localUri == track.localUri }) {
+                    currentHidden.add(track)
+                    localAdded++
+                }
+            }
+            prefs.edit()
+                .putString(KEY_HIDDEN_LOCAL, tracksToJson(currentHidden).toString())
+                .apply()
+        }
+
+        return LibraryImportResult(favoritesAdded, playlistsAdded, localAdded)
+    }
+
     // ---- Кэш трендов -----------------------------------------------------
 
     fun saveTrend(kind: String, tracks: List<Track>) {
-        prefs.edit()
-            .putString("trend_$kind", tracksToJson(tracks).toString())
-            .putLong("trend_${kind}_at", System.currentTimeMillis())
-            .apply()
+        picks.save("trend", kind, tracksToJson(tracks).toString())
     }
 
     fun loadTrend(kind: String): List<Track> =
-        parseTracks(prefs.getString("trend_$kind", null))
+        parseTracks(picks.load("trend", kind))
 
     /** Сколько миллисекунд назад обновлялся кэш трендов. */
-    fun trendAgeMs(kind: String): Long {
-        val at = prefs.getLong("trend_${kind}_at", 0L)
-        return if (at <= 0L) Long.MAX_VALUE else System.currentTimeMillis() - at
-    }
+    fun trendAgeMs(kind: String): Long = picks.ageMs("trend", kind)
 
     /** Удалить только кэш трендов (не трогая избранное/историю/плейлисты). */
     fun clearTrends() {
-        val keys = prefs.all.keys.filter { it.startsWith("trend_") }
+        picks.clear("trend")
+    }
+
+    // ---- Кэш подборок по настроению -------------------------------------
+
+    fun saveMood(id: String, tracks: List<Track>) {
+        picks.save("mood", id, tracksToJson(tracks).toString())
+    }
+
+    fun loadMood(id: String): List<Track> =
+        parseTracks(picks.load("mood", id))
+
+    fun moodAgeMs(id: String): Long = picks.ageMs("mood", id)
+
+    fun clearMoods() {
+        picks.clear("mood")
+    }
+
+    // ---- Последнее состояние плеера --------------------------------------
+
+    fun savePlayback(
+        tracks: List<Track>,
+        index: Int,
+        positionMs: Long,
+        anchorId: String? = null,
+    ) {
+        if (tracks.isEmpty()) return
+        val from = (index - 100).coerceAtLeast(0)
+        val slice = tracks.drop(from).take(300)
+        val rel = (index - from).coerceIn(0, slice.lastIndex)
+        picks.save(
+            "playback",
+            "state",
+            JSONObject().apply {
+                put("tracks", tracksToJson(slice))
+                put("index", rel)
+                put("position", positionMs.coerceAtLeast(0L))
+                if (!anchorId.isNullOrBlank()) put("anchor", anchorId)
+            }.toString(),
+        )
+    }
+
+    fun loadPlayback(): PlaybackSnapshot? {
+        val raw = picks.load("playback", "state") ?: return null
+        return runCatching {
+            val o = JSONObject(raw)
+            val tracks = parseTracks(o.optJSONArray("tracks")?.toString())
+            if (tracks.isEmpty()) return@runCatching null
+            PlaybackSnapshot(
+                tracks = tracks,
+                index = o.optInt("index", 0).coerceIn(0, tracks.lastIndex),
+                positionMs = o.optLong("position", 0L).coerceAtLeast(0L),
+                anchorId = o.optString("anchor", "").takeIf { it.isNotBlank() },
+            )
+        }.getOrNull()
+    }
+
+    fun clearPlayback() {
+        picks.delete("playback", "state")
+    }
+
+    /** После переезда кэшей в файлы переносим старые данные и чистим prefs. */
+    fun dropLegacyPicks() {
+        val all = prefs.all
+        for ((key, value) in all) {
+            val json = value as? String ?: continue
+            when {
+                key == "playback_state" -> picks.save("playback", "state", json)
+                key.startsWith("trend_") && !key.endsWith("_at") ->
+                    picks.save("trend", key.removePrefix("trend_"), json)
+                key.startsWith("mood_") && !key.endsWith("_at") ->
+                    picks.save("mood", key.removePrefix("mood_"), json)
+            }
+        }
+        val keys = all.keys.filter {
+            it.startsWith("trend_") || it.startsWith("mood_") || it == "playback_state"
+        }
+        if (keys.isEmpty()) return
         val editor = prefs.edit()
-        for (k in keys) editor.remove(k)
+        for (key in keys) editor.remove(key)
         editor.apply()
     }
 
@@ -300,7 +500,7 @@ class LibraryStore(context: Context) {
         val list = history().toMutableList()
         list.removeAll { sameTrack(it, track) }
         list.add(0, track)
-        val trimmed = list.take(200)
+        val trimmed = list.take(1000)
         prefs.edit().putString(KEY_HIST, tracksToJson(trimmed).toString()).apply()
         return trimmed
     }
@@ -484,10 +684,12 @@ class LibraryStore(context: Context) {
         put("durationMs", t.durationMs)
         put("pageUrl", t.pageUrl ?: "")
         put("localUri", t.localUri ?: "")
+        put("streamUrl", t.streamUrl ?: "")
         put("artworkUri", t.artworkUri ?: "")
         put("source", t.source.name)
         put("trimStartMs", t.trimStartMs)
         put("trimEndMs", t.trimEndMs)
+        put("isCopy", t.isCopy)
     }
 
     private fun jsonToTrack(o: JSONObject): Track = Track(
@@ -498,11 +700,13 @@ class LibraryStore(context: Context) {
         durationMs = o.optLong("durationMs"),
         pageUrl = o.optString("pageUrl").ifBlank { null },
         localUri = o.optString("localUri").ifBlank { null },
+        streamUrl = o.optString("streamUrl").ifBlank { null },
         artworkUri = o.optString("artworkUri").ifBlank { null },
         source = runCatching { TrackSource.valueOf(o.optString("source")) }
             .getOrDefault(TrackSource.OTHER),
         trimStartMs = o.optLong("trimStartMs"),
         trimEndMs = o.optLong("trimEndMs"),
+        isCopy = o.optBoolean("isCopy"),
     )
 
     companion object {

@@ -25,6 +25,8 @@ data class Track(
     /** Обрезка локального трека: 0 — от начала, 0 в end — до конца. */
     val trimStartMs: Long = 0L,
     val trimEndMs: Long = 0L,
+    /** Локальная копия или часть, созданная редактором. */
+    val isCopy: Boolean = false,
 ) {
     val isLocal: Boolean get() = localUri != null
     val subtitle: String get() = artist.ifBlank { album }

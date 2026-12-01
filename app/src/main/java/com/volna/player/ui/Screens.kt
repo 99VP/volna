@@ -6,7 +6,6 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -59,6 +58,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -71,7 +71,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -135,7 +136,6 @@ import com.volna.player.net.ProxyRuntime
 import com.volna.player.net.XrayCore
 import com.volna.player.player.PlayerViewModel
 import com.volna.player.player.QueueEntry
-import com.volna.player.player.TrendFolder
 import com.volna.player.ui.theme.VolnaPalette
 import com.volna.player.ui.theme.VolnaPalettes
 import com.volna.player.ui.theme.ThemeReveal
@@ -285,83 +285,81 @@ fun SearchOverlay(vm: PlayerViewModel, onDismiss: () -> Unit, onPlayed: () -> Un
 
 // ============================ ТРЕНДЫ ============================
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TrendingScreen(vm: PlayerViewModel) {
+fun TrendingScreen(
+    vm: PlayerViewModel,
+    feedId: String?,
+    moodId: String?,
+    onOpenFeed: (String?) -> Unit,
+    onOpenMood: (String?) -> Unit,
+) {
     val folders = vm.trendFolders
     val tracksMap by vm.trendTracks.collectAsState()
     val loading by vm.trendLoading.collectAsState()
-    var selected by remember { mutableStateOf<TrendFolder?>(null) }
 
-    BackHandler(enabled = selected != null) { selected = null }
+    podborMoodCard(moodId)?.let { mood ->
+        MoodTracksScreen(vm, mood)
+        return
+    }
 
-    LaunchedEffect(Unit) { folders.forEach { vm.loadTrend(it.id) } }
-
-    val open = selected
+    val open = folders.firstOrNull { it.id == feedId }
     if (open != null) {
+        LaunchedEffect(open.id) { vm.loadTrend(open.id) }
         val list = tracksMap[open.id].orEmpty()
         val isLoading = open.id in loading
-        Column(Modifier.fillMaxSize()) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { selected = null }) {
-                    Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Назад")
-                }
-                Icon(
-                    painterResource(
-                        if (open.id == "charts") R.drawable.ic_trending else R.drawable.ic_wave,
-                    ),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp),
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(open.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            }
-            when {
-                isLoading && list.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-                list.isEmpty() -> Column(
-                    Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Text("Не удалось загрузить", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    IconButton(onClick = { vm.loadTrend(open.id, force = true) }) {
-                        Icon(
-                            painterResource(R.drawable.ic_refresh),
-                            contentDescription = "Обновить",
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-                else -> LazyColumn(Modifier.fillMaxSize()) {
-                    item {
-                        Row(
-                            Modifier.padding(horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            IconButton(onClick = { vm.playTracks(list, 0) }) {
-                                Icon(
-                                    painterResource(R.drawable.ic_play),
-                                    contentDescription = "Играть все",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                            IconButton(onClick = { vm.loadTrend(open.id, force = true) }) {
-                                Icon(
-                                    painterResource(R.drawable.ic_refresh),
-                                    contentDescription = "Обновить",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+        PullToRefreshBox(
+            isRefreshing = isLoading && list.isNotEmpty(),
+            onRefresh = { vm.loadTrend(open.id, force = true) },
+            state = rememberPullToRefreshState(),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            LazyColumn(Modifier.fillMaxSize()) {
+                when {
+                    isLoading && list.isEmpty() -> item {
+                        Box(Modifier.fillParentMaxSize(), Alignment.Center) {
+                            CircularProgressIndicator()
                         }
                     }
-                    itemsIndexed(list) { index, track ->
-                        TrackRow(track) { vm.playTracks(list, index) }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                    list.isEmpty() -> item {
+                        Column(
+                            Modifier.fillParentMaxSize().padding(horizontal = 32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Text(
+                                "Не удалось загрузить",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "Потяни вниз, чтобы обновить",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                    else -> {
+                        item {
+                            Row(
+                                Modifier.padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconButton(onClick = { vm.playTracks(list, 0) }) {
+                                    Icon(
+                                        painterResource(R.drawable.ic_play),
+                                        contentDescription = "Играть все",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                        }
+                        itemsIndexed(list) { index, track ->
+                            TrackRow(track) { vm.playTracks(list, index) }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                        }
                     }
                 }
             }
@@ -370,13 +368,14 @@ fun TrendingScreen(vm: PlayerViewModel) {
     }
 
     MoodHubScreen(
-        vm = vm,
-        onOpenFeed = { id -> selected = folders.firstOrNull { it.id == id } },
+        onOpenFeed = { onOpenFeed(it) },
+        onOpenMood = { onOpenMood(it) },
     )
 }
 
 // ============================ МОЯ ВОЛНА ============================
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WaveScreen(vm: PlayerViewModel) {
     val tracks by vm.wave.collectAsState()
@@ -385,72 +384,70 @@ fun WaveScreen(vm: PlayerViewModel) {
 
     LaunchedEffect(Unit) { if (tracks.isEmpty()) vm.loadWave() }
 
-    Column(Modifier.fillMaxSize()) {
-        when {
-            loading && tracks.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) {
-                CircularProgressIndicator()
-            }
-            tracks.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    PullToRefreshBox(
+        isRefreshing = loading && tracks.isNotEmpty(),
+        onRefresh = { vm.loadWave() },
+        state = rememberPullToRefreshState(),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        LazyColumn(Modifier.fillMaxSize()) {
+            if (local) {
+                item {
                     Text(
-                        "Добавь любимые треки в избранное — соберу волну по ним. " +
-                            "Без сети волна собирается из музыки на телефоне.",
+                        "Офлайн: собрано из музыки на телефоне",
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(24.dp),
-                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                     )
-                    IconButton(
-                        onClick = { vm.loadWave() },
-                        enabled = !loading,
-                    ) {
-                        Icon(
-                            painterResource(R.drawable.ic_refresh),
-                            contentDescription = "Обновить",
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
                 }
             }
-            else -> LazyColumn(Modifier.fillMaxSize()) {
-                if (local) {
-                    item {
+            when {
+                loading && tracks.isEmpty() -> item {
+                    Box(Modifier.fillParentMaxSize(), Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                }
+                tracks.isEmpty() -> item {
+                    Column(
+                        Modifier.fillParentMaxSize().padding(horizontal = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
                         Text(
-                            "Офлайн: собрано из музыки на телефоне",
-                            style = MaterialTheme.typography.bodySmall,
+                            "Добавь любимые треки в избранное — соберу волну по ним. " +
+                                "Без сети волна собирается из музыки на телефоне.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Потяни вниз, чтобы обновить",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                            textAlign = TextAlign.Center,
                         )
                     }
                 }
-                item {
-                    Text(
-                        "По твоему избранному",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
-                }
-                item {
-                    Row(
-                        Modifier.padding(horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(onClick = { vm.playTracks(tracks, 0) }) { Text("Играть") }
-                        IconButton(
-                            onClick = { vm.loadWave() },
-                            enabled = !loading,
+                else -> {
+                    item {
+                        Row(
+                            Modifier.padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(
-                                painterResource(R.drawable.ic_refresh),
-                                contentDescription = "Обновить",
-                                modifier = Modifier.size(22.dp),
-                            )
+                            IconButton(onClick = { vm.playTracks(tracks, 0) }) {
+                                Icon(
+                                    painterResource(R.drawable.ic_play),
+                                    contentDescription = "Играть",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
                         }
                     }
-                }
-                itemsIndexed(tracks) { index, track ->
-                    TrackRow(track) { vm.playTracks(tracks, index) }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                    itemsIndexed(tracks) { index, track ->
+                        TrackRow(track) { vm.playTracks(tracks, index) }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                    }
                 }
             }
         }
@@ -465,7 +462,9 @@ fun VolnaArtwork(
     isLocal: Boolean,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
+    isCopy: Boolean = false,
 ) {
+    val badgeColor = MaterialTheme.colorScheme.primary
     Box(
         modifier.background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
@@ -482,6 +481,36 @@ fun VolnaArtwork(
             modifier = Modifier.fillMaxSize(),
             contentScale = contentScale,
         )
+        if (isCopy) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(3.dp)
+                    .size(16.dp)
+                    .clip(RoundedCornerShape(5.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(Modifier.size(10.dp)) {
+                    val s = size.minDimension
+                    val stroke = 1.1.dp.toPx()
+                    val radius = androidx.compose.ui.geometry.CornerRadius(s * 0.16f)
+                    drawRoundRect(
+                        color = badgeColor,
+                        topLeft = Offset(0f, s * 0.22f),
+                        size = Size(s * 0.68f, s * 0.68f),
+                        cornerRadius = radius,
+                        style = Stroke(width = stroke),
+                    )
+                    drawRoundRect(
+                        color = badgeColor,
+                        topLeft = Offset(s * 0.22f, 0f),
+                        size = Size(s * 0.68f, s * 0.68f),
+                        cornerRadius = radius,
+                        style = Stroke(width = stroke),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -502,6 +531,7 @@ private fun TrackRow(
         VolnaArtwork(
             model = track.artworkUri,
             isLocal = track.isLocal,
+            isCopy = track.isCopy,
             modifier = Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)),
         )
         Spacer(Modifier.width(12.dp))

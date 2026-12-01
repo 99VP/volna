@@ -151,12 +151,6 @@ print(json.load(open(sys.argv[1], encoding="utf-8"))["upload_url"].split("{")[0]
 PY
 )"
 
-curl -sS -f -X POST \
-    -H "Authorization: Bearer $GITHUB_TOKEN" \
-    -H "Content-Type: application/vnd.android.package-archive" \
-    --data-binary @"$OUT" \
-    "$UPLOAD_URL?name=$OUT" > /dev/null
-
 curl -sS -f --retry 3 --retry-delay 2 -X POST \
     -H "Authorization: Bearer $GITHUB_TOKEN" \
     -H "Content-Type: application/vnd.android.package-archive" \
