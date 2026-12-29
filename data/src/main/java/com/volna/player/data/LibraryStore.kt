@@ -15,12 +15,18 @@ data class LibraryTransferOptions(
     val favorites: Boolean = true,
     val playlists: Boolean = true,
     val local: Boolean = false,
+    val history: Boolean = true,
+    val disliked: Boolean = true,
+    val downloaded: Boolean = true,
 )
 
 data class LibraryImportResult(
     val favorites: Int,
     val playlists: Int,
     val local: Int,
+    val history: Int,
+    val disliked: Int,
+    val downloaded: Int,
 )
 
 /** Последняя очередь и позиция: чтобы плеер не сбрасывался после смерти сервиса. */
@@ -309,6 +315,16 @@ class LibraryStore(context: Context) {
         if (options.playlists) {
             root.put("playlists", prefs.getString(KEY_PL, "[]") ?: "[]")
         }
+        if (options.history) {
+            root.put("history", prefs.getString(KEY_HIST, "[]") ?: "[]")
+        }
+        if (options.disliked) {
+            root.put("disliked", prefs.getStringSet("disliked", emptySet())?.joinToString(",") ?: "")
+            root.put("dislikedTracks", prefs.getString(KEY_DISLIKED_TRACKS, "[]") ?: "[]")
+        }
+        if (options.downloaded) {
+            root.put("downloaded", prefs.getString(KEY_DOWNLOADED, "{}") ?: "{}")
+        }
         if (options.local) {
             root.put("localEdits", prefs.getString(KEY_LOCAL_EDITS, "{}") ?: "{}")
             root.put("hiddenLocal", prefs.getString(KEY_HIDDEN_LOCAL, "[]") ?: "[]")
@@ -321,6 +337,9 @@ class LibraryStore(context: Context) {
         var favoritesAdded = 0
         var playlistsAdded = 0
         var localAdded = 0
+        var historyAdded = 0
+        var dislikedAdded = 0
+        var downloadedAdded = 0
 
         if (options.favorites) {
             val incoming = parseTracks(root.optString("favorites"))
@@ -370,6 +389,68 @@ class LibraryStore(context: Context) {
             savePlaylists(current)
         }
 
+        if (options.history) {
+            val incoming = parseTracks(root.optString("history"))
+            val current = history().toMutableList()
+            for (track in incoming) {
+                if (current.none { sameTrack(it, track) }) {
+                    current.add(track)
+                    historyAdded++
+                }
+            }
+            val trimmed = current.take(1000)
+            prefs.edit().putString(KEY_HIST, tracksToJson(trimmed).toString()).apply()
+        }
+
+        if (options.disliked) {
+            val incomingDisliked = root.optString("disliked", "").orEmpty()
+            val incomingDislikedSet = if (incomingDisliked.isNotBlank()) {
+                incomingDisliked.split(",").filter { it.isNotBlank() }.toSet()
+            } else {
+                emptySet()
+            }
+            val incomingDislikedTracks = parseTracks(root.optString("dislikedTracks"))
+            val currentSet = disliked().toMutableSet()
+            val currentTracks = dislikedTracks().toMutableList()
+            for (sig in incomingDislikedSet) {
+                if (sig.isNotBlank() && sig !in currentSet) {
+                    currentSet.add(sig)
+                    dislikedAdded++
+                }
+            }
+            for (track in incomingDislikedTracks) {
+                val sig = MusicFilter.signature(track.title, track.artist)
+                if (sig.isNotBlank() && sig !in currentSet) {
+                    currentSet.add(sig)
+                    currentTracks.add(0, track)
+                    dislikedAdded++
+                }
+            }
+            prefs.edit()
+                .putStringSet("disliked", currentSet)
+                .putString(KEY_DISLIKED_TRACKS, tracksToJson(currentTracks).toString())
+                .apply()
+        }
+
+        if (options.downloaded) {
+            val incoming = runCatching {
+                JSONObject(root.optString("downloaded", "{}"))
+            }.getOrDefault(JSONObject())
+            val current = downloaded().toMutableMap()
+            val localUris = current.values.toMutableSet()
+            for (key in incoming.keys()) {
+                val uri = incoming.optString(key).ifBlank { null }
+                if (uri != null && uri !in localUris && key !in current.keys) {
+                    current[key] = uri
+                    localUris.add(uri)
+                    downloadedAdded++
+                }
+            }
+            val obj = JSONObject()
+            for ((k, v) in current) obj.put(k, v)
+            prefs.edit().putString(KEY_DOWNLOADED, obj.toString()).apply()
+        }
+
         if (options.local) {
             val incoming = parseLocalEdits(root.optString("localEdits"))
             val current = localEdits().toMutableMap()
@@ -392,7 +473,10 @@ class LibraryStore(context: Context) {
                 .apply()
         }
 
-        return LibraryImportResult(favoritesAdded, playlistsAdded, localAdded)
+        return LibraryImportResult(
+            favoritesAdded, playlistsAdded, localAdded,
+            historyAdded, dislikedAdded, downloadedAdded,
+        )
     }
 
     // ---- Кэш трендов -----------------------------------------------------

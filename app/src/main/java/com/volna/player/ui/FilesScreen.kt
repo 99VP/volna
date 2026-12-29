@@ -43,7 +43,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -478,25 +477,16 @@ private fun MusicTab(vm: PlayerViewModel) {
     var dislikedExpanded by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var transferExport by remember { mutableStateOf<Boolean?>(null) }
-    var includeFavorites by remember { mutableStateOf(true) }
-    var includePlaylists by remember { mutableStateOf(true) }
-    var includeLocal by remember { mutableStateOf(false) }
-
-    fun transferOptions() = LibraryTransferOptions(
-        favorites = includeFavorites,
-        playlists = includePlaylists,
-        local = includeLocal,
-    )
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
     ) { uri ->
         if (uri != null) {
             val ok = runCatching {
-                val text = vm.exportLibrary(transferOptions())
+                val text = vm.exportLibrary(LibraryTransferOptions())
                 context.contentResolver.openOutputStream(uri)?.use {
                     it.write(text.toByteArray(Charsets.UTF_8))
-                } ?: error("Нет доступа")
+                } ?: error("Нет доступа к файлу")
             }.isSuccess
             Toast.makeText(
                 context,
@@ -514,7 +504,7 @@ private fun MusicTab(vm: PlayerViewModel) {
                     ?.bufferedReader()
                     ?.use { it.readText() }
                     ?: error("Не удалось прочитать файл")
-                vm.importLibrary(text, transferOptions())
+                vm.importLibrary(text, LibraryTransferOptions())
             }.isSuccess
             Toast.makeText(
                 context,
@@ -679,22 +669,13 @@ private fun MusicTab(vm: PlayerViewModel) {
             onDismissRequest = { transferExport = null },
             title = { Text(if (export) "Экспорт" else "Импорт") },
             text = {
-                Column {
-                    Text(
-                        "Что перенести",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    TransferCheck("Избранное", includeFavorites) {
-                        includeFavorites = it
-                    }
-                    TransferCheck("Плейлисты", includePlaylists) {
-                        includePlaylists = it
-                    }
-                    TransferCheck("Локальные теги", includeLocal) {
-                        includeLocal = it
-                    }
-                }
+                Text(
+                    if (export)
+                        "Сохранит избранное, плейлисты, историю, дизлайки и скачанные треки в файл."
+                    else
+                        "Перенесёт избранное, плейлисты, историю, дизлайки и скачанные треки из файла. Дубли не добавляются.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             },
             confirmButton = {
                 TextButton(
@@ -708,7 +689,6 @@ private fun MusicTab(vm: PlayerViewModel) {
                             )
                         }
                     },
-                    enabled = includeFavorites || includePlaylists || includeLocal,
                 ) {
                     Text(if (export) "Экспортировать" else "Импортировать")
                 }
@@ -717,24 +697,6 @@ private fun MusicTab(vm: PlayerViewModel) {
                 TextButton(onClick = { transferExport = null }) { Text("Отмена") }
             },
         )
-    }
-}
-
-@Composable
-private fun TransferCheck(
-    label: String,
-    checked: Boolean,
-    onChange: (Boolean) -> Unit,
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable { onChange(!checked) }
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Checkbox(checked = checked, onCheckedChange = onChange)
-        Text(label, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

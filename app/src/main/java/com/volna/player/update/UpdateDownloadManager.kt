@@ -9,10 +9,8 @@ import android.os.Environment
 import androidx.core.content.FileProvider
 import com.volna.player.BuildConfig
 import com.volna.player.net.BypassLog
-import com.volna.player.net.BypassState
-import com.volna.player.net.ProxyRuntime
-import com.volna.player.util.DoH
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -131,7 +129,9 @@ object UpdateDownloadManager {
         return result
     }
 
-    /** Скачивание APK через обход с прогрессом, проверкой размера, SHA-256 и подписи. */
+    /** Скачивание APK обновления напрямую, минуя обход DPI. Обход предназначен
+ *  для YouTube/SoundCloud медиа, а не для github.com. Прямое соединение с
+ *  системным DNS и повторные попытки при ошибке сети. */
     suspend fun downloadInApp(
         context: Context,
         info: UpdateInfo,
@@ -143,19 +143,11 @@ object UpdateDownloadManager {
         val temp = File(file.parentFile, "${file.name}.part")
         runCatching { temp.delete() }
 
-        if (ProxyRuntime.state.value == BypassState.STARTING) {
-            ProxyRuntime.awaitReadyBlocking(7_000L)
-        }
-
-        val clients = ArrayList<OkHttpClient>(2)
-        if (ProxyRuntime.isReady) {
-            clients += client(useProxy = true)
-        }
-        clients += client(useProxy = false)
-
+        val http = directClient()
+        val MAX_ATTEMPTS = 3
         var lastError: Exception? = null
         var success = false
-        for ((index, http) in clients.withIndex()) {
+        for (attempt in 1..MAX_ATTEMPTS) {
             val result = runCatching {
                 http.newCall(
                     Request.Builder()
@@ -193,9 +185,9 @@ object UpdateDownloadManager {
                 break
             }
             lastError = result.exceptionOrNull() as? Exception
-            runCatching { temp.delete() }
-            if (index == 0) {
-                BypassLog.add("Обновление через обход не скачалось: ${lastError?.message}")
+            BypassLog.add("Попытка $attempt/$MAX_ATTEMPTS скачать обновление не удалась: ${lastError?.message}")
+            if (attempt < MAX_ATTEMPTS) {
+                delay(2000L)
             }
         }
         if (!success) {
@@ -235,17 +227,15 @@ object UpdateDownloadManager {
         file
     }
 
-    private fun client(useProxy: Boolean): OkHttpClient {
-        val builder = OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .writeTimeout(60, TimeUnit.SECONDS)
-            .dns(DoH.dns)
-            .followRedirects(true)
-            .retryOnConnectionFailure(true)
-        if (useProxy) builder.proxySelector(ProxyRuntime.apiProxySelector)
-        return builder.build()
-    }
+    /** Прямой клиент для скачивания обновления: без обхода DPI, без прокси,
+     *  системный DNS, чтобы github.com резолвился в любой сети. */
+    private fun directClient(): OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .retryOnConnectionFailure(true)
+        .build()
 
     /** Убирает старые/недокачанные APK, чтобы они не занимали десятки мегабайт. */
     fun cleanupOld(context: Context) {

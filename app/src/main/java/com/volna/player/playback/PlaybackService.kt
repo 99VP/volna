@@ -67,8 +67,6 @@ class PlaybackService : MediaSessionService() {
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var bufferingSince = 0L
     private val prefetching = ConcurrentHashMap.newKeySet<String>()
-    private val fallbackPrefetching = ConcurrentHashMap.newKeySet<String>()
-    private val fallbackAttempted = ConcurrentHashMap.newKeySet<String>()
 
     private fun diag(msg: String) {
         runCatching {
@@ -143,44 +141,31 @@ class PlaybackService : MediaSessionService() {
                 bufferingSince = 0L
                 val item = player.currentMediaItem
                 val index = player.currentMediaItemIndex
-                val uri = item?.localConfiguration?.uri
-                val page = if (uri?.scheme == VolnaResolver.SCHEME) {
-                    uri.getQueryParameter("url")
-                } else null
-                val title = item?.mediaMetadata?.title?.toString().orEmpty()
-                if (item != null && page != null && title.isNotBlank() &&
-                    fallbackAttempted.add(item.mediaId)
-                ) {
-                    val cachedAlt = StreamUrlCache.getFallback(page)
-                    if (cachedAlt != null && index in 0 until player.mediaItemCount) {
-                        StreamUrlCache.put(page, cachedAlt)
-                        player.replaceMediaItem(
-                            index,
-                            item.buildUpon().setUri(Uri.parse(cachedAlt)).build(),
-                        )
-                        player.prepare()
-                        player.play()
-                        return
-                    }
-                    scope.launch {
-                        val alt = withContext(Dispatchers.IO) {
-                            runCatching { OnlineRepository.resolveFallback(title) }.getOrNull()
-                        }
-                        if (alt != null && index in 0 until player.mediaItemCount) {
-                            StreamUrlCache.put(page, alt)
-                            player.replaceMediaItem(
-                                index,
-                                item.buildUpon().setUri(Uri.parse(alt)).build(),
-                            )
-                            player.prepare()
-                            player.play()
-                        } else {
-                            skipNext(player)
+                if (item != null && index in 0 until player.mediaItemCount) {
+                    val uri = item.localConfiguration?.uri
+                    val page = if (uri?.scheme == VolnaResolver.SCHEME) {
+                        uri.getQueryParameter("url")
+                    } else null
+                    val title = item.mediaMetadata.title?.toString().orEmpty()
+                    if (page != null && title.isNotBlank()) {
+                        scope.launch {
+                            val direct = withContext(Dispatchers.IO) {
+                                runCatching { OnlineRepository.resolve(page) }.map { it.url }
+                                    .getOrNull()
+                            }
+                            if (direct != null && index in 0 until player.mediaItemCount) {
+                                StreamUrlCache.put(page, direct)
+                                player.replaceMediaItem(
+                                    index,
+                                    item.buildUpon().setUri(Uri.parse(direct)).build(),
+                                )
+                                player.prepare()
+                                player.play()
+                            }
                         }
                     }
-                } else {
-                    skipNext(player)
                 }
+                skipNext(player)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -199,7 +184,6 @@ class PlaybackService : MediaSessionService() {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 refreshButtons()
                 prefetchUpcoming(player)
-                mediaItem?.let { prefetchFallback(it) }
             }
         })
 
@@ -302,22 +286,6 @@ class PlaybackService : MediaSessionService() {
             player.seekToNextMediaItem()
             player.prepare()
             player.play()
-        }
-    }
-
-    private fun prefetchFallback(item: MediaItem) {
-        val uri = item.localConfiguration?.uri ?: return
-        if (uri.scheme != VolnaResolver.SCHEME) return
-        val page = uri.getQueryParameter("url") ?: return
-        val title = item.mediaMetadata.title?.toString().orEmpty()
-        if (page.isBlank() || title.isBlank()) return
-        if (StreamUrlCache.getFallback(page) != null) return
-        if (!fallbackPrefetching.add(page)) return
-        ioScope.launch {
-            runCatching { OnlineRepository.resolveFallback(title) }
-                .getOrNull()
-                ?.let { StreamUrlCache.putFallback(page, it) }
-            fallbackPrefetching.remove(page)
         }
     }
 

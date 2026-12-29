@@ -385,30 +385,30 @@ object ProxyRuntime {
         if (saved in 0 until count) {
             _detail.value = "Проверяю обход: ${names[saved]}"
             BypassLog.add("Сохранённая стратегия ${saved + 1}/$count: ${names[saved]}")
-            if (attemptChain(saved, save = false, timeoutMs = 5_000)) return
+            if (attemptChain(saved, save = false, timeoutMs = 3_000)) return
         }
 
-        // 2) Одна авто-цепочка: ciadpi сам переключается на следующую
+        // 2) Готовые курированные стратегии — известные рабочие, как запрет на ПК.
+        for (curated in BypassStrategies.curated) {
+            _detail.value = "Готовая стратегия: ${names[curated]}"
+            BypassLog.add("Пробую готовую стратегию: ${names[curated]}")
+            if (attemptChain(curated, save = true, timeoutMs = 6_000)) return
+        }
+
+        // 3) Одна авто-цепочка: ciadpi сам переключается на следующую
         //    стратегию, если текущая не работает. Это быстрее, чем гонять
         //    двенадцать отдельных процессов, и так же делает zapret.
         if (saved != BypassStrategies.defaultHead) {
             _detail.value = "Подбираю обход: авто-цепочка"
             BypassLog.add("Запускаю авто-цепочку стратегий")
-            if (attemptChain(BypassStrategies.defaultHead, save = true, timeoutMs = 12_000)) return
+            if (attemptChain(BypassStrategies.defaultHead, save = true, timeoutMs = 8_000)) return
         }
 
-        // 3) Готовые курированные стратегии с внутренними auto-группами.
-        for (curated in BypassStrategies.curated) {
-            _detail.value = "Готовая стратегия: ${names[curated]}"
-            BypassLog.add("Пробую готовую стратегию: ${names[curated]}")
-            if (attemptChain(curated, save = true, timeoutMs = 8_000)) return
-        }
-
-        // 3) Маскировка SNI: поддельный домен + разрезанный настоящий ClientHello.
+        // 4) Маскировка SNI: поддельный домен + разрезанный настоящий ClientHello.
         for (mask in BypassStrategies.masking) {
             _detail.value = "Маскировка: ${names[mask]}"
             BypassLog.add("Пробую маскировку SNI: ${names[mask]}")
-            if (attemptChain(mask, save = true, timeoutMs = 8_000)) return
+            if (attemptChain(mask, save = true, timeoutMs = 6_000)) return
         }
 
         // 4) Встроенный Kotlin-обход: split первого пакета + DoH.

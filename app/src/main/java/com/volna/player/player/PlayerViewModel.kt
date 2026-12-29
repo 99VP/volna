@@ -182,6 +182,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val _waveLocal = MutableStateFlow(false)
     val waveLocal: StateFlow<Boolean> = _waveLocal.asStateFlow()
 
+    /** Время последней загрузки волны, чтобы не перезагружать при каждом входе. */
+    private var waveLoadedAt = 0L
+    private val WAVE_CACHE_MS = 60 * 60 * 1000L
+
     private val _disliked = MutableStateFlow<Set<String>>(emptySet())
     val disliked: StateFlow<Set<String>> = _disliked.asStateFlow()
 
@@ -504,6 +508,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         for (t in ordered) trackById[t.id] = t
         val items = ordered.map { TrackMediaItem.toMediaItem(it) }
         c.setMediaItems(items, 0, 0L)
+        c.seekTo(0, 0L)
         c.prepare()
         c.play()
         recordHistory(ordered[0])
@@ -1059,9 +1064,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         return result
     }
 
-    /** «Моя волна» — подбор по избранному. */
+    /** «Моя волна» — подбор по избранному. Кэш на 1 час, не перезагружает при каждом входе. */
     fun loadWave() {
         if (_loadingWave.value) return
+        val now = System.currentTimeMillis()
+        if (now - waveLoadedAt < WAVE_CACHE_MS && _wave.value.isNotEmpty()) return
+        waveLoadedAt = now
         viewModelScope.launch {
             _loadingWave.value = true
             try {

@@ -50,7 +50,7 @@ class VolnaDownloader(context: Context) : Downloader() {
         // Если обход ещё подбирается, подождём несколько секунд: иначе первый
         // же запрос уйдёт напрямую, оборвётся, и поиск останется пустым.
         if (ProxyRuntime.state.value == BypassState.STARTING) {
-            ProxyRuntime.awaitReadyBlocking(7_000L)
+            ProxyRuntime.awaitReadyBlocking(4_000L)
         }
         val initiallyReady = ProxyRuntime.isReady
         val clients = if (initiallyReady) {

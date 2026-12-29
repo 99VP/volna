@@ -259,20 +259,42 @@ fun PlayerScreen(vm: PlayerViewModel) {
                 Modifier.then(swipe).fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                val artFraction = (0.5f * artworkScale).coerceIn(0.3f, 0.75f)
-                VolnaArtwork(
-                    model = now?.artworkUri,
-                    isLocal = current?.isLocal == true,
-                    isCopy = current?.isCopy == true,
-                    modifier = Modifier
+                val artFraction = (0.62f * artworkScale).coerceIn(0.4f, 0.85f)
+                Box(
+                    Modifier
                         .fillMaxWidth(artFraction)
                         .aspectRatio(1f)
-                        .clip(RoundedCornerShape(20.dp)),
-                )
+                        .clip(RoundedCornerShape(28.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    VolnaArtwork(
+                        model = now?.artworkUri,
+                        isLocal = current?.isLocal == true,
+                        isCopy = current?.isCopy == true,
+                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)),
+                    )
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(0.dp, 0.dp, 16.dp, 16.dp)),
+                    ) {
+                        val brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.background.copy(alpha = 0f),
+                                MaterialTheme.colorScheme.background.copy(alpha = 0.85f),
+                            )
+                        )
+                        Canvas(Modifier.fillMaxSize()) {
+                            drawRect(brush)
+                        }
+                    }
+                }
                 Spacer(Modifier.height(10.dp))
                 MarqueeTitle(
                     text = now?.title ?: "Ничего не играет",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier
                         .fillMaxWidth()
                         .pointerInput(Unit) {
@@ -287,9 +309,10 @@ fun PlayerScreen(vm: PlayerViewModel) {
                 if (!now?.artist.isNullOrBlank()) {
                     Text(
                         now?.artist.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                     )
                 }
 
@@ -393,11 +416,11 @@ fun PlayerScreen(vm: PlayerViewModel) {
             }
         }
 
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(6.dp))
         Text(
             "Очередь",
-            style = MaterialTheme.typography.titleSmall,
-            modifier = Modifier.padding(vertical = 6.dp),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(vertical = 8.dp),
         )
 
         LazyColumn(Modifier.fillMaxSize().nestedScroll(nested), state = listState) {
@@ -409,7 +432,9 @@ fun PlayerScreen(vm: PlayerViewModel) {
                     onPlay = { vm.playQueueIndex(index) },
                     onRemove = { vm.removeFromQueue(index) },
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                if (index < queue.lastIndex) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                }
             }
         }
     }
@@ -525,12 +550,12 @@ private fun PlayerControls(
         AnimatedSkipButton(forward = false, onClick = { vm.previous() })
         FilledIconButton(
             onClick = { vm.togglePlayPause() },
-            modifier = Modifier.size(if (compact) 46.dp else 56.dp),
+            modifier = Modifier.size(if (compact) 52.dp else 64.dp),
         ) {
             Icon(
                 painterResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
                 contentDescription = "Играть/пауза",
-                modifier = Modifier.size(if (compact) 26.dp else 30.dp),
+                modifier = Modifier.size(if (compact) 28.dp else 34.dp),
             )
         }
         AnimatedSkipButton(forward = true, onClick = { vm.next() })
@@ -558,12 +583,12 @@ private fun QueueRow(
         Modifier
             .fillMaxWidth()
             .clickable(onClick = onPlay)
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            .padding(horizontal = 4.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             if (isCurrent) "▶" else "${index + 1}",
-            modifier = Modifier.width(22.dp),
+            modifier = Modifier.width(24.dp),
             style = MaterialTheme.typography.labelMedium,
             color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -571,11 +596,11 @@ private fun QueueRow(
             model = entry.artworkUri,
             isLocal = entry.isLocal,
             isCopy = entry.isCopy,
-            modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)),
+            modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)),
         )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(entry.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            Text(entry.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
             if (entry.artist.isNotBlank()) {
                 Text(
                     entry.artist,
@@ -590,7 +615,7 @@ private fun QueueRow(
             Icon(
                 painterResource(R.drawable.ic_close),
                 contentDescription = "Убрать из очереди",
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(20.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

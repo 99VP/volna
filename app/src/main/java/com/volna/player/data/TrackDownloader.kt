@@ -10,6 +10,7 @@ import com.volna.player.net.ProxyRuntime
 import com.volna.player.util.DoH
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -23,6 +24,8 @@ import java.util.concurrent.TimeUnit
 object TrackDownloader {
 
     private const val CHUNK_SIZE = 512L * 1024L
+    private const val MAX_RETRIES = 3
+    private const val RETRY_DELAY_MS = 500L
 
     suspend fun download(
         context: Context,
@@ -80,7 +83,7 @@ object TrackDownloader {
             }
             var preferred: OkHttpClient? = null
 
-            fun fetchRange(start: Long, end: Long): okhttp3.Response {
+            suspend fun fetchRange(start: Long, end: Long): okhttp3.Response? {
                 var lastError: Exception? = null
                 repeat(2) {
                     val ordered = ArrayList<OkHttpClient>(clients.size)
@@ -106,8 +109,9 @@ object TrackDownloader {
                             ?: IOException("HTTP ${response?.code}")
                         response?.close()
                     }
+                    delay(RETRY_DELAY_MS)
                 }
-                throw lastError ?: IOException("Не удалось скачать")
+                return null
             }
 
             fun totalFromContentRange(value: String?): Long? =
@@ -121,48 +125,64 @@ object TrackDownloader {
                     currentCoroutineContext().ensureActive()
                     val end = if (total > 0) minOf(offset + CHUNK_SIZE - 1, total - 1) else offset + CHUNK_SIZE - 1
                     if (total > 0 && offset >= total) break
-                    fetchRange(offset, end).use { response ->
-                        if (response.code == 416) {
-                            total = offset
-                            return@use
-                        }
-                        val body = response.body ?: throw IOException("Пустой ответ")
-                        if (response.code == 200 && offset > 0) {
-                            throw IOException("Сервер не поддерживает докачку")
-                        }
-                        if (total <= 0) {
-                            total = totalFromContentRange(response.header("Content-Range"))
-                                ?: if (response.code == 200) {
-                                    body.contentLength().takeIf { it > 0 } ?: -1L
-                                } else {
-                                    -1L
-                                }
-                        }
-                        body.byteStream().use { input ->
-                            val buffer = ByteArray(64 * 1024)
-                            var chunkBytes = 0L
-                            while (true) {
-                                currentCoroutineContext().ensureActive()
-                                val n = input.read(buffer)
-                                if (n < 0) break
-                                output.write(buffer, 0, n)
-                                offset += n
-                                chunkBytes += n
+                    var rangeDone = false
+                    for (it in 0 until MAX_RETRIES) {
+                        val response = fetchRange(offset, end)
+                        if (response == null) {
+                            if (it < MAX_RETRIES - 1) {
+                                delay(RETRY_DELAY_MS * (it + 1))
                             }
-                            if (chunkBytes == 0L) emptyChunks++ else emptyChunks = 0
+                            continue
                         }
-                        if (response.code == 200) {
-                            // Сервер проигнорировал Range и отдал весь файл.
-                            total = offset
+                        response.use { resp ->
+                            if (resp.code == 416) {
+                                total = offset
+                                rangeDone = true
+                            } else {
+                                val body = resp.body ?: throw IOException("Пустой ответ")
+                                if (resp.code == 200 && offset > 0) {
+                                    throw IOException("Сервер не поддерживает докачку")
+                                }
+                                if (total <= 0) {
+                                    total = totalFromContentRange(resp.header("Content-Range"))
+                                        ?: if (resp.code == 200) {
+                                            body.contentLength().takeIf { it > 0 } ?: -1L
+                                        } else {
+                                            -1L
+                                        }
+                                }
+                                body.byteStream().use { input ->
+                                    val buffer = ByteArray(64 * 1024)
+                                    var chunkBytes = 0L
+                                    var n = input.read(buffer)
+                                    while (n >= 0) {
+                                        currentCoroutineContext().ensureActive()
+                                        output.write(buffer, 0, n)
+                                        offset += n
+                                        chunkBytes += n
+                                        n = input.read(buffer)
+                                    }
+                                    if (chunkBytes == 0L) emptyChunks++ else emptyChunks = 0
+                                }
+                                if (resp.code == 200) {
+                                    // Сервер проигнорировал Range и отдал весь файл.
+                                    total = offset
+                                }
+                                rangeDone = true
+                            }
                         }
+                        if (rangeDone) break
+                        if (it < MAX_RETRIES - 1) {
+                            delay(RETRY_DELAY_MS * (it + 1))
+                        }
+                    }
+                    if (!rangeDone) {
+                        throw IOException("Не удалось скачать диапазон")
                     }
                     if (total > 0) {
                         onProgress((offset.toFloat() / total).coerceIn(0f, 1f))
                     }
                     if (total > 0 && offset >= total) break
-                    if (emptyChunks >= 2) {
-                        throw IOException("Сервер не отдаёт файл")
-                    }
                 }
             } ?: throw IOException("Нет доступа на запись")
             onProgress(1f)

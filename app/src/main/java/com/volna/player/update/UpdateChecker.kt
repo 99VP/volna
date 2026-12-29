@@ -11,7 +11,6 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
-import java.io.File
 import java.util.concurrent.TimeUnit
 
 data class UpdateCheckResult(
@@ -38,11 +37,13 @@ object UpdateChecker {
     private const val API = "https://api.github.com/repos/$REPO/releases/latest"
     private const val CHECK_INTERVAL_MS = 10 * 60 * 1000L
 
+    /** Прямой клиент для проверки обновлений: без обхода DPI, системный DNS,
+     *  чтобы api.github.com резолвился в любой сети. */
     private val client = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
-        .dns(com.volna.player.util.DoH.dns)
-        .proxySelector(com.volna.player.net.ProxyRuntime.apiProxySelector)
+        .followRedirects(true)
+        .retryOnConnectionFailure(true)
         .build()
 
     val currentVersion: String get() = BuildConfig.VERSION_NAME
