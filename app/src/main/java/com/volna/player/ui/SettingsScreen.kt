@@ -527,7 +527,7 @@ private fun ThemeChip(
             drawArc(Color(palette.accent), 135f, 180f, true, topLeft = tl, size = half)
             drawArc(Color(palette.bg), 315f, 180f, true, topLeft = tl, size = half)
             drawCircle(
-                color = Color(palette.bg3).copy(alpha = 0.6f),
+                color = Color(palette.surfaceVariant).copy(alpha = 0.6f),
                 radius = side / 2f,
                 center = Offset(w / 2f, h / 2f),
                 style = Stroke(width = 1.5f),

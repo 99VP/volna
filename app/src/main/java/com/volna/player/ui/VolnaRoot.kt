@@ -113,6 +113,8 @@ data class WatchLink(
     val external: Boolean = false,
 )
 
+enum class WatchFullscreenMode { NORMAL, FULL, LANDSCAPE, PORTRAIT }
+
 @Composable
 fun VolnaRoot(
     initialWatch: WatchLink? = null,
@@ -162,6 +164,7 @@ fun VolnaRoot(
         val a = activity ?: return@LaunchedEffect
         a.requestedOrientation = when (watchFullscreenMode) {
             WatchFullscreenMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            WatchFullscreenMode.FULL,
             WatchFullscreenMode.PORTRAIT,
             WatchFullscreenMode.NORMAL,
             -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
@@ -429,17 +432,10 @@ fun VolnaRoot(
                                         podborMood = id
                                     },
                                 )
-                                WATCH_PAGE -> WatchScreen(
-                                    vm = vm,
-                                    fullscreenMode = watchFullscreenMode,
-                                    onBack = {
-                                        if (watchFullscreen) {
-                                            watchFullscreenMode = WatchFullscreenMode.NORMAL
-                                        } else {
-                                            goToPage(PLAYER_PAGE)
-                                        }
-                                    },
-                                    onFullscreenMode = { watchFullscreenMode = it },
+                                WATCH_PAGE -> Text(
+                                    "Экран просмотра видео",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                 )
                             }
                         }
@@ -615,12 +611,6 @@ private fun VolnaBottomBar(
                         Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .onGloballyPositioned { coords ->
-                                val center = coords.boundsInRoot().center
-                                if (TipAnchors.bottom[index] != center) {
-                                    TipAnchors.bottom[index] = center
-                                }
-                            }
                             .clickable {
                                 if (item.page < 0) onSettings() else onSelect(item.page)
                             },

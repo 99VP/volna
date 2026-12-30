@@ -58,6 +58,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -314,12 +315,6 @@ fun PlayerScreen(vm: PlayerViewModel) {
                         highlighted = similarLoading || similarActive,
                         enabled = current != null,
                         onClick = { vm.toggleSimilar() },
-                        modifier = Modifier.onGloballyPositioned {
-                            val center = it.boundsInRoot().center
-                            if (TipAnchors.stars.value != center) {
-                                TipAnchors.stars.value = center
-                            }
-                        },
                     )
                     AnimatedPlaylistButton(
                         added = inAnyPlaylist,
@@ -400,7 +395,7 @@ fun PlayerScreen(vm: PlayerViewModel) {
             modifier = Modifier.padding(vertical = 6.dp),
         )
 
-        LazyColumn(Modifier.fillMaxSize().nestedScroll(nested), state = listState) {
+        LazyColumn(Modifier.fillMaxSize(), state = listState) {
             itemsIndexed(queue) { index, entry ->
                 QueueRow(
                     index = index,
