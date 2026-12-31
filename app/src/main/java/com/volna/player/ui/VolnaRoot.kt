@@ -138,9 +138,12 @@ fun VolnaRoot(
     val updateDismissed by vm.updateDismissed.collectAsState()
     val updateReady by vm.updateReady.collectAsState()
     val isPlaying by vm.isPlaying.collectAsState()
+    val nowPlaying by vm.now.collectAsState()
     val winterOn = com.volna.player.ui.theme.rememberWinterEnabled()
     val animOn = com.volna.player.ui.theme.rememberSystemAnimationsOn()
     var snowLevel by remember { androidx.compose.runtime.mutableFloatStateOf(if (animOn) 0.15f else 0.55f) }
+    var snowClearing by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var snowCooldownUntil by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     LaunchedEffect(winterOn, animOn) {
         if (!winterOn || !animOn) return@LaunchedEffect
         var last = androidx.compose.runtime.withFrameNanos { it }
@@ -148,7 +151,16 @@ fun VolnaRoot(
             androidx.compose.runtime.withFrameNanos { now ->
                 val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
                 last = now
-                snowLevel = (snowLevel + dt / 45f).coerceAtMost(1f)
+                val time = System.currentTimeMillis()
+                if (snowClearing) {
+                    snowLevel = (snowLevel - dt / 3.5f).coerceAtLeast(0f)
+                    if (snowLevel <= 0f) {
+                        snowClearing = false
+                        snowCooldownUntil = time + 6000L
+                    }
+                } else if (time >= snowCooldownUntil) {
+                    snowLevel = (snowLevel + dt / 90f).coerceAtMost(0.85f)
+                }
             }
         }
     }
@@ -309,22 +321,10 @@ fun VolnaRoot(
                     bottomBar = {
                         if (!watchFullscreen && playlistDetail == null) {
                             Column {
-                                Box {
-                                    MiniPlayer(
-                                        vm = vm,
-                                        onExpand = { goToPage(PLAYER_PAGE) },
-                                    )
-                                    SnowDrift(
-                                        level = snowLevel,
-                                        active = isPlaying,
-                                        seed = 3,
-                                        modifier = Modifier
-                                            .align(Alignment.TopStart)
-                                            .fillMaxWidth()
-                                            .height(18.dp)
-                                            .offset(y = (-18).dp),
-                                    )
-                                }
+                                MiniPlayer(
+                                    vm = vm,
+                                    onExpand = { goToPage(PLAYER_PAGE) },
+                                )
                                 Box {
                                     VolnaBottomBar(
                                         page = pagerState.currentPage,
@@ -333,13 +333,14 @@ fun VolnaRoot(
                                     )
                                     SnowDrift(
                                         level = snowLevel,
-                                        active = !isPlaying,
+                                        active = true,
                                         seed = 7,
+                                        onTap = { snowClearing = true },
                                         modifier = Modifier
                                             .align(Alignment.TopStart)
                                             .fillMaxWidth()
-                                            .height(16.dp)
-                                            .offset(y = (-16).dp),
+                                            .height(12.dp)
+                                            .offset(y = if (nowPlaying != null) (-16).dp else (-12).dp),
                                     )
                                 }
                             }

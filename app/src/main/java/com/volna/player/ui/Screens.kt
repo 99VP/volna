@@ -473,48 +473,22 @@ fun WaveScreen(vm: PlayerViewModel) {
     ) {
         LazyColumn(Modifier.fillMaxSize()) {
             item {
-                Box(
+                Column(
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                        .height(148.dp)
-                        .clip(RoundedCornerShape(24.dp)),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
-                    Image(
-                        painter = painterResource(R.drawable.winter_frost),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
+                    Text(
+                        "Моя волна",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                     )
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(
-                                        Color.Black.copy(alpha = 0.10f),
-                                        Color.Black.copy(alpha = 0.62f),
-                                    ),
-                                ),
-                            ),
+                    Text(
+                        if (local) "Офлайн: собрано из музыки на телефоне"
+                        else "Подборка по твоему избранному",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Column(
-                        Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(horizontal = 18.dp, vertical = 14.dp),
-                    ) {
-                        Text(
-                            "Моя волна",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = Color(0xFFF7F1E6),
-                        )
-                        Text(
-                            if (local) "Офлайн: собрано из музыки на телефоне"
-                            else "Подборка по твоему избранному",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFF7F1E6).copy(alpha = 0.82f),
-                        )
-                    }
                 }
             }
             when {

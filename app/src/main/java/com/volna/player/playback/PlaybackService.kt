@@ -92,8 +92,8 @@ class PlaybackService : MediaSessionService() {
             .edit().putLong("serviceCreated", System.currentTimeMillis()).apply()
 
         val httpClient = OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
             .dns(DoH.dns)
             .proxySelector(com.volna.player.net.ProxyRuntime.mediaProxySelector)
             .build()
@@ -223,7 +223,7 @@ class PlaybackService : MediaSessionService() {
                     if (bufferingSince == 0L) {
                         bufferingSince = now
                         bufferingRetryUsed = false
-                    } else if (now - bufferingSince > 45000) {
+                    } else if (now - bufferingSince > 60000) {
                         bufferingSince = 0L
                         val item = player.currentMediaItem
                         val uri = item?.localConfiguration?.uri
@@ -341,7 +341,7 @@ class PlaybackService : MediaSessionService() {
     private fun prefetchUpcoming(player: Player) {
         val start = player.currentMediaItemIndex
         if (start < 0) return
-        for (offset in 1..2) {
+        for (offset in 1..4) {
             val index = start + offset
             if (index >= player.mediaItemCount) break
             val item = player.getMediaItemAt(index)

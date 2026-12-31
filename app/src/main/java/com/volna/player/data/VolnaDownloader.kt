@@ -30,8 +30,8 @@ class VolnaDownloader(context: Context) : Downloader() {
     }
 
     private val directClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)
         .retryOnConnectionFailure(true)
@@ -43,7 +43,7 @@ class VolnaDownloader(context: Context) : Downloader() {
         .proxySelector(ProxyRuntime.apiProxySelector)
         // Через обход первый TLS-запрос иногда дольше обычного: короткий
         // таймаут обрывал поиск до того, как стратегия успевала сработать.
-        .callTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(30, TimeUnit.SECONDS)
         .build()
 
     override fun execute(request: Request): Response {

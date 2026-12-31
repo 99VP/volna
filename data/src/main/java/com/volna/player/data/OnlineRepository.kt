@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.schabi.newpipe.extractor.NewPipe
@@ -101,20 +102,19 @@ object OnlineRepository {
         } else {
             emptyList()
         }
-        val chosen = if (filtered.size >= 5 && broad.isEmpty()) {
-            filtered
+        val base = (first + broad)
+            .filter { looksLikeSearchResult(it) }
+            .ifEmpty { filtered }
+        // "трек" помогает только кириллическим запросам и только когда
+        // выдача бедная. Лишний запрос замедлял поиск.
+        val extra = if (base.size < 8 && MusicFilter.isCyrillic(query)) {
+            searchRaw(service, "$query трек", limit)
         } else {
-            // "трек" помогает только кириллическим запросам; для латиницы и
-            // китайского он, наоборот, уводит выдачу в сторону.
-            val extra = if (MusicFilter.isCyrillic(query)) {
-                searchRaw(service, "$query трек", limit)
-            } else {
-                emptyList()
-            }
-            (first + extra + broad)
-                .filter { looksLikeSearchResult(it) }
-                .ifEmpty { filtered }
+            emptyList()
         }
+        val chosen = (base + extra)
+            .filter { looksLikeSearchResult(it) }
+            .ifEmpty { base }
         // В поиске важен порядок релевантности, а не разнообразие исполнителей.
         // Сортируем до склейки точных повторов, чтобы сверху было самое точное,
         // а ниже оставались другие варианты (клип, аудио, live, кавер).
@@ -487,7 +487,7 @@ object OnlineRepository {
         val parts = coroutineScope {
             queries.take(8).map { query ->
                 async {
-                    runCatching { search(ServiceList.YouTube, query, 30) }
+                    runCatching { searchRaw(ServiceList.YouTube, query, 30) }
                         .getOrDefault(emptyList())
                 }
             }.awaitAll()
@@ -1127,10 +1127,10 @@ object OnlineRepository {
         }
 
         coroutineScope {
-            val seedJobs = taste.seeds.take(6).map { s ->
+            val seedJobs = taste.seeds.take(4).map { s ->
                 async { runCatching { related(s) }.getOrDefault(emptyList()) }
             }
-            val artistJobs = taste.artists.take(6).map { a ->
+            val artistJobs = taste.artists.take(4).map { a ->
                 async { runCatching { searchRaw(ServiceList.YouTube, a, 12) }.getOrDefault(emptyList()) }
             }
             val parts = (seedJobs + artistJobs).awaitAll()
@@ -1241,7 +1241,7 @@ object OnlineRepository {
             if (title.isNotBlank()) {
                 val query = if (artist.isNotBlank()) "$artist $title" else title
                 val results = runCatching {
-                    search(ServiceList.SoundCloud, query, 12)
+                    searchRaw(ServiceList.SoundCloud, query, 12)
                 }.getOrDefault(emptyList())
                 for (cand in results) {
                     if (!MusicFilter.sameSongCautious(title, artist, cand.title, cand.artist)) continue
@@ -1484,25 +1484,46 @@ object OnlineRepository {
         artist: String = "",
         durationMs: Long = 0L,
     ): String? = withContext(Dispatchers.IO) {
-        for (variant in TrackLinks.variants(pageUrl)) {
-            val direct = runCatching { resolve(variant).url }.getOrNull()
-            if (!direct.isNullOrBlank()) return@withContext direct
+        // YouTube-варианты и точный поиск на SoundCloud идут параллельно:
+        // что ответит первым, тот поток и берём. Это быстрее ожидания
+        // всех адресов по очереди, когда один из источников недоступен.
+        coroutineScope {
+            val result = kotlinx.coroutines.CompletableDeferred<String?>()
+            val ytJob = launch {
+                for (variant in TrackLinks.variants(pageUrl)) {
+                    val direct = runCatching { resolve(variant).url }.getOrNull()
+                    if (!direct.isNullOrBlank()) {
+                        result.complete(direct)
+                        return@launch
+                    }
+                }
+            }
+            val scJob = launch {
+                if (title.isBlank()) return@launch
+                val query = if (artist.isNotBlank()) "$artist $title" else title
+                val results = runCatching {
+                    searchRaw(ServiceList.SoundCloud, query, 12)
+                }.getOrDefault(emptyList())
+                for (cand in results) {
+                    if (!MusicFilter.sameSongCautious(title, artist, cand.title, cand.artist)) continue
+                    if (durationMs > 0L && cand.durationMs > 0L &&
+                        kotlin.math.abs(cand.durationMs - durationMs) > 30_000L
+                    ) continue
+                    val candPage = cand.pageUrl ?: continue
+                    val direct = runCatching { resolve(candPage).url }.getOrNull()
+                    if (!direct.isNullOrBlank()) {
+                        result.complete(direct)
+                        return@launch
+                    }
+                }
+            }
+            launch {
+                ytJob.join()
+                scJob.join()
+                result.complete(null)
+            }
+            result.await()
         }
-        if (title.isBlank()) return@withContext null
-        val query = if (artist.isNotBlank()) "$artist $title" else title
-        val results = runCatching {
-            search(ServiceList.SoundCloud, query, 12)
-        }.getOrDefault(emptyList())
-        for (cand in results) {
-            if (!MusicFilter.sameSongCautious(title, artist, cand.title, cand.artist)) continue
-            if (durationMs > 0L && cand.durationMs > 0L &&
-                kotlin.math.abs(cand.durationMs - durationMs) > 30_000L
-            ) continue
-            val candPage = cand.pageUrl ?: continue
-            val direct = runCatching { resolve(candPage).url }.getOrNull()
-            if (!direct.isNullOrBlank()) return@withContext direct
-        }
-        null
     }
 
     private fun pickAudio(streams: List<AudioStream>, preferM4a: Boolean = false): AudioStream? {

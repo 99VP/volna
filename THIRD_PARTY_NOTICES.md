@@ -49,11 +49,6 @@ are used under their respective Apache 2.0 licenses.
 All decorative images are photographs or raster textures under CC0 1.0
 Universal, Public Domain Mark 1.0 or public domain, compatible with GPL-3.0.
 
-- `app/src/main/res/drawable-nodpi/winter_frost.webp`
-  - Source: "Hoar frost on Korean Fir branches" by Ian Schneider, Wikimedia Commons
-  - https://commons.wikimedia.org/wiki/File:Hoar_frost_on_Korean_Fir_branches_(Unsplash).jpg
-  - License: CC0 1.0 Universal
-  - Changes: cropped, resized, feathered alpha mask.
 - `app/src/main/res/drawable-nodpi/snow_crystal.webp`,
   `snow_crystal_soft.webp`
   - Source: "Snowflake" by Alexey Kljatov, Flickr

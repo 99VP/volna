@@ -8,6 +8,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -42,6 +44,7 @@ fun SnowDrift(
     active: Boolean,
     modifier: Modifier = Modifier,
     seed: Int = 1,
+    onTap: () -> Unit = {},
 ) {
     val enabled = rememberWinterEnabled()
     if (!enabled) return
@@ -64,7 +67,14 @@ fun SnowDrift(
         label = "driftAlpha",
     )
 
-    Canvas(modifier.graphicsLayer { this.alpha = alpha }) {
+    val tapModifier = if (level > 0.02f) {
+        Modifier.pointerInput(Unit) {
+            detectTapGestures(onTap = { onTap() })
+        }
+    } else {
+        Modifier
+    }
+    Canvas(modifier.then(tapModifier).graphicsLayer { this.alpha = alpha }) {
         if (alpha <= 0.01f || level <= 0.01f) return@Canvas
         val w = size.width
         val h = size.height
