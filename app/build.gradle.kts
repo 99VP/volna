@@ -28,7 +28,7 @@ android {
         minSdk = 29
         targetSdk = 36
         versionCode = 10000 + (buildId.toIntOrNull() ?: 0)
-        versionName = "1.0.44"
+        versionName = "1.0.45"
         buildConfigField("String", "BUILD_ID", "\"$buildId\"")
         vectorDrawables { useSupportLibrary = true }
 
