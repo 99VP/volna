@@ -294,37 +294,16 @@ fun VolnaRoot(
                     bottomBar = {
                         if (!watchFullscreen && playlistDetail == null) {
                             Column {
-                                Box {
-                                    MiniPlayer(
-                                        vm = vm,
-                                        onExpand = { goToPage(PLAYER_PAGE) },
-                                    )
-                                    SnowDrift(
-                                        active = isPlaying,
-                                        seed = 3,
-                                        modifier = Modifier
-                                            .align(Alignment.TopStart)
-                                            .fillMaxWidth()
-                                            .height(18.dp)
-                                            .offset(y = (-18).dp),
-                                    )
-                                }
-                                Box {
-                                    VolnaBottomBar(
-                                        page = pagerState.currentPage,
-                                        onSelect = { page -> goToPage(page) },
-                                        onSettings = { showSettings = true },
-                                    )
-                                    SnowDrift(
-                                        active = !isPlaying,
-                                        seed = 7,
-                                        modifier = Modifier
-                                            .align(Alignment.TopStart)
-                                            .fillMaxWidth()
-                                            .height(16.dp)
-                                            .offset(y = (-16).dp),
-                                    )
-                                }
+                                MiniPlayer(
+                                    vm = vm,
+                                    onExpand = { goToPage(PLAYER_PAGE) },
+                                )
+                                VolnaBottomBar(
+                                    page = pagerState.currentPage,
+                                    onSelect = { page -> goToPage(page) },
+                                    onSettings = { showSettings = true },
+                                    snowActive = !isPlaying,
+                                )
                             }
                         }
                     },
@@ -659,6 +638,7 @@ private fun VolnaBottomBar(
     page: Int,
     onSelect: (Int) -> Unit,
     onSettings: () -> Unit,
+    snowActive: Boolean = false,
 ) {
     val items = listOf(
         BottomItem(FILES_PAGE, R.drawable.ic_library, "Музыка"),
@@ -669,6 +649,16 @@ private fun VolnaBottomBar(
     )
     Surface(color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.navigationBarsPadding()) {
+            Box(Modifier.fillMaxWidth()) {
+                SnowDrift(
+                    active = snowActive,
+                    seed = 7,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .height(16.dp),
+                )
+                Column {
             androidx.compose.material3.HorizontalDivider(
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f),
             )
@@ -741,6 +731,8 @@ private fun VolnaBottomBar(
                             modifier = Modifier.padding(top = 2.dp),
                         )
                     }
+                }
+            }
                 }
             }
         }
@@ -829,6 +821,15 @@ private fun MiniPlayer(vm: PlayerViewModel, onExpand: () -> Unit) {
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         shadowElevation = 8.dp,
     ) {
+        Box(Modifier.fillMaxWidth()) {
+            SnowDrift(
+                active = isPlaying,
+                seed = 3,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .height(18.dp),
+            )
         Column(
             Modifier
                 .fillMaxWidth()
@@ -906,6 +907,7 @@ private fun MiniPlayer(vm: PlayerViewModel, onExpand: () -> Unit) {
                         .background(MaterialTheme.colorScheme.primary),
                 )
             }
+        }
         }
     }
 }

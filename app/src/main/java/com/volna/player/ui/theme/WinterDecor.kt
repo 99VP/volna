@@ -92,7 +92,7 @@ fun WinterDecor(modifier: Modifier = Modifier) {
     val crystalSoft = ImageBitmap.imageResource(R.drawable.snow_crystal_soft)
     val flakes = remember {
         val rnd = Random(20261231)
-        List(24) {
+        List(28) {
             val depth = rnd.nextFloat()
             Flake(
                 x = rnd.nextFloat(),
@@ -100,10 +100,10 @@ fun WinterDecor(modifier: Modifier = Modifier) {
                 speed = 0.035f + depth * 0.11f + rnd.nextFloat() * 0.02f,
                 sway = 10f + rnd.nextFloat() * 26f,
                 swayFreq = 0.35f + rnd.nextFloat() * 0.7f,
-                sizeDp = 6f + depth * 22f + rnd.nextFloat() * 5f,
+                sizeDp = 4.5f + depth * depth * 32f + rnd.nextFloat() * 5f,
                 depth = depth,
-                alpha = if (depth > 0.68f) 0.32f + rnd.nextFloat() * 0.16f
-                else 0.5f + rnd.nextFloat() * 0.32f,
+                alpha = if (depth > 0.66f) 0.26f + rnd.nextFloat() * 0.16f
+                else 0.45f + rnd.nextFloat() * 0.35f,
                 spin = (rnd.nextFloat() - 0.5f) * 24f,
                 startAngle = rnd.nextFloat() * 360f,
             )
