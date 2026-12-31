@@ -1,8 +1,14 @@
 package com.volna.player.data
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
 
 data class Playlist(
     val id: String,
@@ -47,6 +53,8 @@ data class LocalEdit(
     val trimStartMs: Long = 0L,
     val trimEndMs: Long = 0L,
     val isCopy: Boolean = false,
+    /** Страница источника, если локальный файл скачан из интернета. */
+    val sourceUrl: String? = null,
 )
 
 /** Локальное хранилище избранного и плейлистов (SharedPreferences + JSON). */
@@ -54,6 +62,7 @@ class LibraryStore(context: Context) {
 
     private val prefs = context.getSharedPreferences("volna_library", Context.MODE_PRIVATE)
     private val picks = PickCache(context)
+    private val appContext = context.applicationContext
 
     // ---- Избранное -------------------------------------------------------
 
@@ -206,6 +215,7 @@ class LibraryStore(context: Context) {
                     trimStartMs = o.optLong("trimStartMs"),
                     trimEndMs = o.optLong("trimEndMs"),
                     isCopy = o.optBoolean("isCopy"),
+                    sourceUrl = o.optString("sourceUrl").ifBlank { null },
                 )
             }
             out
@@ -236,6 +246,7 @@ class LibraryStore(context: Context) {
                 put("trimStartMs", edit.trimStartMs)
                 put("trimEndMs", edit.trimEndMs)
                 put("isCopy", edit.isCopy)
+                put("sourceUrl", edit.sourceUrl ?: "")
             })
         }
         prefs.edit().putString(KEY_LOCAL_EDITS, obj.toString()).apply()
@@ -330,6 +341,17 @@ class LibraryStore(context: Context) {
         if (options.local) {
             root.put("localEdits", prefs.getString(KEY_LOCAL_EDITS, "{}") ?: "{}")
             root.put("hiddenLocal", prefs.getString(KEY_HIDDEN_LOCAL, "[]") ?: "[]")
+            val covers = JSONObject()
+            var total = 0
+            for (edit in localEdits().values) {
+                val name = edit.artworkUri?.let(::coverName) ?: continue
+                if (covers.has(name)) continue
+                val encoded = coverBase64(File(coversDir(), name)) ?: continue
+                if (total + encoded.length > 8_000_000) break
+                covers.put(name, encoded)
+                total += encoded.length
+            }
+            if (covers.length() > 0) root.put("covers", covers)
         }
         return root.toString(2)
     }
@@ -463,9 +485,24 @@ class LibraryStore(context: Context) {
         }
 
         if (options.local) {
+            val restoredCovers = restoreCovers(root.optJSONObject("covers"))
             val incoming = parseLocalEdits(root.optString("localEdits"))
             val current = localEdits().toMutableMap()
-            for ((uri, edit) in incoming) {
+            // Если файл обложки уже есть на телефоне, возвращаем ссылку на него.
+            for ((uri, old) in current.entries.toList()) {
+                val name = old.artworkUri?.let(::coverName)
+                if (name == null) {
+                    val restored = old.artworkUri?.let { uriStr ->
+                        val fileName = runCatching { File(Uri.parse(uriStr).path ?: "").name }.getOrNull()
+                        fileName?.let { restoredCovers[it] }
+                    }
+                    if (restored != null) {
+                        current[uri] = old.copy(artworkUri = Uri.fromFile(restored).toString())
+                    }
+                }
+            }
+            for ((uri, rawEdit) in incoming) {
+                val edit = rewriteCover(rawEdit, restoredCovers)
                 current[uri] = edit
                 localAdded++
             }
@@ -488,6 +525,60 @@ class LibraryStore(context: Context) {
             favoritesAdded, playlistsAdded, localAdded,
             historyAdded, dislikedAdded, downloadedAdded,
         )
+    }
+
+    private fun coversDir(): File = File(appContext.filesDir, "covers")
+
+    private fun coverName(uri: String): String? {
+        val path = runCatching { Uri.parse(uri).path }.getOrNull() ?: return null
+        val name = File(path).name
+        if (name.isBlank()) return null
+        val file = File(coversDir(), name)
+        return if (file.exists() && file.isFile) name else null
+    }
+
+    private fun coverBase64(file: File): String? = runCatching {
+        if (!file.exists() || file.length() <= 0L) return@runCatching null
+        val bmp = BitmapFactory.decodeFile(file.absolutePath) ?: return@runCatching null
+        val maxSide = maxOf(bmp.width, bmp.height)
+        val scaled = if (maxSide > 320) {
+            val ratio = 320f / maxSide
+            Bitmap.createScaledBitmap(
+                bmp,
+                (bmp.width * ratio).toInt().coerceAtLeast(1),
+                (bmp.height * ratio).toInt().coerceAtLeast(1),
+                true,
+            )
+        } else {
+            bmp
+        }
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+    }.getOrNull()
+
+    private fun restoreCovers(covers: JSONObject?): Map<String, File> {
+        if (covers == null) return emptyMap()
+        val dir = coversDir()
+        val out = HashMap<String, File>()
+        runCatching { dir.mkdirs() }
+        for (name in covers.keys()) {
+            val safe = File(name).name
+            if (safe.isBlank() || !safe.matches(Regex("[A-Za-z0-9._-]+"))) continue
+            val data = runCatching { Base64.decode(covers.optString(name), Base64.DEFAULT) }
+                .getOrNull() ?: continue
+            if (data.isEmpty() || data.size > 2_000_000) continue
+            val file = File(dir, safe)
+            if (runCatching { file.writeBytes(data) }.isSuccess) out[safe] = file
+        }
+        return out
+    }
+
+    private fun rewriteCover(edit: LocalEdit, restored: Map<String, File>): LocalEdit {
+        val uri = edit.artworkUri ?: return edit
+        val name = runCatching { File(Uri.parse(uri).path ?: "").name }.getOrNull() ?: return edit
+        val file = restored[name] ?: return edit
+        return edit.copy(artworkUri = Uri.fromFile(file).toString())
     }
 
     // ---- Кэш трендов -----------------------------------------------------

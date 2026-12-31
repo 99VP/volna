@@ -103,7 +103,7 @@ object UpdateChecker {
             if (tag.isBlank()) return null
             val html = json.optString("html_url")
             val fullNotes = json.optString("body")
-            val notes = fullNotes.take(1600)
+            val notes = sanitizeNotes(fullNotes)
             val remoteBuild = Regex("(?m)^Build:\\s*(\\S+)")
                 .find(fullNotes)?.groupValues?.get(1).orEmpty()
             val apkSha = Regex("(?i)SHA-256 APK:\\s*`?([a-f0-9]{64})`?")
@@ -130,6 +130,17 @@ object UpdateChecker {
             )
             return if (needsUpdate(info)) info else null
         }
+    }
+
+    /** Убирает служебные строки (Build, SHA-256, HTML-комментарии) из описания. */
+    private fun sanitizeNotes(raw: String): String {
+        val noComments = raw.replace(Regex("(?s)<!--.*?-->"), " ")
+        val lines = noComments.lines().filterNot { line ->
+            val t = line.trim()
+            t.startsWith("Build:") || t.startsWith("SHA-256 APK:") ||
+                t.startsWith("SHA256") || t.equals("Release Notes:", ignoreCase = true)
+        }
+        return lines.joinToString("\n").trim().take(1200)
     }
 
     /**

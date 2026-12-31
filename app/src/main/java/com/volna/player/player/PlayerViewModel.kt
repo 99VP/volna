@@ -1379,6 +1379,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                         title = track.title,
                         artist = track.artist,
                         artworkUri = artwork,
+                        sourceUrl = track.pageUrl ?: track.streamUrl,
                     ),
                 )
                 _downloaded.value = store.markDownloaded(track, uri)
@@ -1544,12 +1545,20 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 val result = withContext(Dispatchers.IO) {
                     val edits = store.localEdits()
                     val hidden = _hiddenLocal.value.mapNotNull { it.localUri }.toSet()
+                    val pageByLocal = store.downloaded().entries.associate { (page, uri) -> uri to page }
                     val tracks = LocalLibrary.load(appContext)
                         .filter { track -> track.localUri?.let { it in hidden } != true }
                         .map { track ->
-                            track.localUri?.let { edits[it] }
+                            val edited = track.localUri?.let { edits[it] }
                                 ?.let { LocalLibrary.applyEdit(track, it) }
                                 ?: track
+                            if (edited.pageUrl == null) {
+                                edited.localUri?.let { pageByLocal[it] }
+                                    ?.let { edited.copy(pageUrl = it) }
+                                    ?: edited
+                            } else {
+                                edited
+                            }
                         }
                     val dislikedTracks = if (_disliked.value.isNotEmpty()) {
                         store.syncDislikedTracks(
@@ -1599,6 +1608,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             trimStartMs = trimStartMs.coerceAtLeast(0L),
             trimEndMs = trimEndMs.coerceAtLeast(0L),
             isCopy = track.isCopy,
+            sourceUrl = store.localEdits()[uri]?.sourceUrl ?: track.pageUrl,
         )
         store.saveLocalEdit(uri, edit)
         val edited = LocalLibrary.applyEdit(track, edit)
@@ -1647,6 +1657,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                         trimStartMs = if (trimmed) 0L else trimStartMs,
                         trimEndMs = if (trimmed) 0L else trimEndMs,
                         isCopy = true,
+                        sourceUrl = track.pageUrl,
                     ),
                 )
                 _toast.value = "Копия создана"
@@ -1697,6 +1708,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                         trimStartMs = 0L,
                         trimEndMs = 0L,
                         isCopy = true,
+                        sourceUrl = track.pageUrl,
                     ),
                 )
                 _toast.value = "Вырезано"

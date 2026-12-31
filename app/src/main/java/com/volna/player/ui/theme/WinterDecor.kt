@@ -16,6 +16,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
@@ -88,6 +90,8 @@ fun WinterDecor(modifier: Modifier = Modifier) {
     val enabled = rememberWinterEnabled()
     if (!enabled) return
     val animOn = rememberSystemAnimationsOn()
+    val themeId by SettingsStore.theme.collectAsState()
+    val light = VolnaPalettes.firstOrNull { it.id == themeId }?.light == true
     val crystal = ImageBitmap.imageResource(R.drawable.snow_crystal)
     val crystalSoft = ImageBitmap.imageResource(R.drawable.snow_crystal_soft)
     val flakes = remember {
@@ -141,8 +145,13 @@ fun WinterDecor(modifier: Modifier = Modifier) {
                     image = img,
                     dstOffset = IntOffset(left, top),
                     dstSize = IntSize(px, px),
-                    alpha = f.alpha,
-                    blendMode = BlendMode.Screen,
+                    alpha = if (light) (f.alpha * 0.85f).coerceAtMost(1f) else f.alpha,
+                    blendMode = if (light) BlendMode.SrcOver else BlendMode.Screen,
+                    colorFilter = if (light) {
+                        ColorFilter.tint(Color(0xFF6F8399), BlendMode.SrcIn)
+                    } else {
+                        null
+                    },
                 )
             }
         }

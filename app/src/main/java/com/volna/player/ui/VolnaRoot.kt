@@ -97,6 +97,7 @@ import com.volna.player.BuildConfig
 import com.volna.player.R
 import com.volna.player.net.ProxyRuntime
 import com.volna.player.player.PlayerViewModel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
@@ -137,6 +138,20 @@ fun VolnaRoot(
     val updateDismissed by vm.updateDismissed.collectAsState()
     val updateReady by vm.updateReady.collectAsState()
     val isPlaying by vm.isPlaying.collectAsState()
+    val winterOn = com.volna.player.ui.theme.rememberWinterEnabled()
+    val animOn = com.volna.player.ui.theme.rememberSystemAnimationsOn()
+    var snowLevel by remember { androidx.compose.runtime.mutableFloatStateOf(if (animOn) 0.15f else 0.55f) }
+    LaunchedEffect(winterOn, animOn) {
+        if (!winterOn || !animOn) return@LaunchedEffect
+        var last = androidx.compose.runtime.withFrameNanos { it }
+        while (isActive) {
+            androidx.compose.runtime.withFrameNanos { now ->
+                val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                last = now
+                snowLevel = (snowLevel + dt / 45f).coerceAtMost(1f)
+            }
+        }
+    }
 
     val pagerState = rememberPagerState(initialPage = PLAYER_PAGE) { 5 }
     val scope = rememberCoroutineScope()
@@ -294,16 +309,39 @@ fun VolnaRoot(
                     bottomBar = {
                         if (!watchFullscreen && playlistDetail == null) {
                             Column {
-                                MiniPlayer(
-                                    vm = vm,
-                                    onExpand = { goToPage(PLAYER_PAGE) },
-                                )
-                                VolnaBottomBar(
-                                    page = pagerState.currentPage,
-                                    onSelect = { page -> goToPage(page) },
-                                    onSettings = { showSettings = true },
-                                    snowActive = !isPlaying,
-                                )
+                                Box {
+                                    MiniPlayer(
+                                        vm = vm,
+                                        onExpand = { goToPage(PLAYER_PAGE) },
+                                    )
+                                    SnowDrift(
+                                        level = snowLevel,
+                                        active = isPlaying,
+                                        seed = 3,
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .fillMaxWidth()
+                                            .height(18.dp)
+                                            .offset(y = (-18).dp),
+                                    )
+                                }
+                                Box {
+                                    VolnaBottomBar(
+                                        page = pagerState.currentPage,
+                                        onSelect = { page -> goToPage(page) },
+                                        onSettings = { showSettings = true },
+                                    )
+                                    SnowDrift(
+                                        level = snowLevel,
+                                        active = !isPlaying,
+                                        seed = 7,
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .fillMaxWidth()
+                                            .height(16.dp)
+                                            .offset(y = (-16).dp),
+                                    )
+                                }
                             }
                         }
                     },
@@ -638,7 +676,6 @@ private fun VolnaBottomBar(
     page: Int,
     onSelect: (Int) -> Unit,
     onSettings: () -> Unit,
-    snowActive: Boolean = false,
 ) {
     val items = listOf(
         BottomItem(FILES_PAGE, R.drawable.ic_library, "Музыка"),
@@ -650,14 +687,6 @@ private fun VolnaBottomBar(
     Surface(color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.navigationBarsPadding()) {
             Box(Modifier.fillMaxWidth()) {
-                SnowDrift(
-                    active = snowActive,
-                    seed = 7,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .fillMaxWidth()
-                        .height(16.dp),
-                )
                 Column {
             androidx.compose.material3.HorizontalDivider(
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f),
@@ -821,15 +850,6 @@ private fun MiniPlayer(vm: PlayerViewModel, onExpand: () -> Unit) {
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         shadowElevation = 8.dp,
     ) {
-        Box(Modifier.fillMaxWidth()) {
-            SnowDrift(
-                active = isPlaying,
-                seed = 3,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .fillMaxWidth()
-                    .height(18.dp),
-            )
         Column(
             Modifier
                 .fillMaxWidth()
@@ -907,7 +927,6 @@ private fun MiniPlayer(vm: PlayerViewModel, onExpand: () -> Unit) {
                         .background(MaterialTheme.colorScheme.primary),
                 )
             }
-        }
         }
     }
 }

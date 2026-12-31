@@ -146,6 +146,7 @@ object LocalLibrary {
         trimStartMs = edit.trimStartMs.coerceAtLeast(0L),
         trimEndMs = edit.trimEndMs.coerceAtLeast(0L),
         isCopy = edit.isCopy,
+        pageUrl = track.pageUrl ?: edit.sourceUrl,
     )
 
     /**

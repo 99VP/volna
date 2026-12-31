@@ -241,7 +241,7 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp),
             ) {
-                SettingsGroup(title = "Оформление") {
+                SettingsGroup(title = "Оформление", collapsible = false) {
                     val pairNames = listOf("Синяя", "Красная", "Зелёная", "Розовая", "Лиловая")
                     Row(Modifier.fillMaxWidth()) {
                         VolnaPalettes.take(5).forEach { palette ->
@@ -310,7 +310,7 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
                     )
                 }
 
-                SettingsGroup(title = "Сеть") {
+                SettingsGroup(title = "Сеть", summary = "Обход DPI и прокси") {
                     val bypassText = when (bypassState) {
                         BypassState.READY -> "Работает"
                         BypassState.STARTING -> "Запуск…"
@@ -364,22 +364,17 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
                     }
                 }
 
-                SettingsGroup(title = "Обновление") {
+                SettingsGroup(
+                    title = "Обновление",
+                    summary = if (updateInfo != null) "Есть новая версия" else "Проверка версии",
+                ) {
                     val info = updateInfo
                     if (info != null) {
                         Text(
-                            "Доступна версия ${info.version.ifBlank { "обновление" }}",
+                            "Вышло обновление ${info.version.ifBlank { "" }}".trim(),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.primary,
                         )
-                        if (info.notes.isNotBlank()) {
-                            Text(
-                                info.notes.take(420),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 4.dp),
-                            )
-                        }
                         if (updateDownloading) {
                             val p = updateProgress
                             if (p == null) {
@@ -438,7 +433,7 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
                     }
                 }
 
-                SettingsGroup(title = "Данные") {
+                SettingsGroup(title = "Данные", summary = "Кэш: ${CacheManager.format(cacheTotal)}") {
                     cacheUsages.forEach { usage ->
                         Row(
                             Modifier.fillMaxWidth().padding(vertical = 2.dp),
@@ -500,7 +495,7 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
                     }
                 }
 
-                SettingsGroup(title = "Ещё") {
+                SettingsGroup(title = "Ещё", collapsible = false) {
                     if (developer) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("god mode", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
@@ -533,9 +528,22 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
 }
 
 @Composable
-private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(top = 16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+private fun SettingsGroup(
+    title: String,
+    summary: String = "",
+    collapsible: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(!collapsible) }
+    Column(Modifier.fillMaxWidth().padding(top = 14.dp)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(enabled = collapsible) { expanded = !expanded }
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Box(
                 Modifier
                     .width(4.dp)
@@ -549,16 +557,44 @@ private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (summary.isNotBlank() && !expanded) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            if (collapsible) {
+                Icon(
+                    painterResource(
+                        if (expanded) R.drawable.ic_expand_less else R.drawable.ic_expand_more,
+                    ),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
         ) {
-            content()
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            ) {
+                content()
+            }
         }
     }
 }
