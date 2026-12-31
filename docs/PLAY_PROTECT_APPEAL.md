@@ -14,8 +14,8 @@ https://support.google.com/googleplay/android-developer/contact/protectappeals
 - Developer name: 99VP (или ваше имя разработчика).
 - Application package name: `com.volna.player`
 - SHA256 Hash of the apk of the uploaded file on Virus Total:
-  `194b589e6bceaffa583d5a8885c1d3c14c4d806b57fb4406c17a2678f7a77414`
-  (это SHA-256 файла `Volna-1.0.46.apk`. Если форма требует именно файл с
+  `f47a47020378dc3c5834150397bbd4d86afec4d40aae7c0881ef9702ddd3585d`
+  (это SHA-256 файла `Volna-1.0.47.apk`. Если форма требует именно файл с
   VirusTotal, загрузите APK на https://www.virustotal.com и вставьте тот же
   хеш.)
 - Additional information to support your appeal: текст ниже.
@@ -38,8 +38,8 @@ runtime and does not download DEX or native libraries from the network.
 Security facts:
 - APK signing certificate SHA-256:
   9c00518dbe411703a71e987496f4b1aa57bbb58b36175e59dbf583e1845f4c45 (CN=Volna).
-- SHA-256 of the current APK (version 1.0.46, versionCode 10144):
-  194b589e6bceaffa583d5a8885c1d3c14c4d806b57fb4406c17a2678f7a77414
+- SHA-256 of the current APK (version 1.0.47, versionCode 10145):
+  f47a47020378dc3c5834150397bbd4d86afec4d40aae7c0881ef9702ddd3585d
 - Release APKs are built from the public source with R8, signed with a stable
   release key, and the in-app updater verifies SHA-256 and the signing
   certificate before opening the system installer.
