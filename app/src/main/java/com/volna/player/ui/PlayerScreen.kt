@@ -259,20 +259,40 @@ fun PlayerScreen(vm: PlayerViewModel) {
                 Modifier.then(swipe).fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                val artFraction = (0.5f * artworkScale).coerceIn(0.3f, 0.75f)
-                VolnaArtwork(
-                    model = now?.artworkUri,
-                    isLocal = current?.isLocal == true,
-                    isCopy = current?.isCopy == true,
-                    modifier = Modifier
+                val artFraction = (0.56f * artworkScale).coerceIn(0.36f, 0.82f)
+                val halo = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
+                Box(
+                    Modifier
                         .fillMaxWidth(artFraction)
                         .aspectRatio(1f)
-                        .clip(RoundedCornerShape(20.dp)),
-                )
-                Spacer(Modifier.height(10.dp))
+                        .clip(RoundedCornerShape(26.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    halo,
+                                    Color.Transparent,
+                                ),
+                                radius = size.minDimension * 0.72f,
+                            ),
+                        )
+                    }
+                    VolnaArtwork(
+                        model = now?.artworkUri,
+                        isLocal = current?.isLocal == true,
+                        isCopy = current?.isCopy == true,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(10.dp)
+                            .clip(RoundedCornerShape(22.dp)),
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
                 MarqueeTitle(
                     text = now?.title ?: "Ничего не играет",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier
                         .fillMaxWidth()
                         .pointerInput(Unit) {
@@ -287,11 +307,14 @@ fun PlayerScreen(vm: PlayerViewModel) {
                 if (!now?.artist.isNullOrBlank()) {
                     Text(
                         now?.artist.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                     )
                 }
+                Spacer(Modifier.height(6.dp))
 
                 Row(
                     Modifier.fillMaxWidth(),
@@ -334,7 +357,7 @@ fun PlayerScreen(vm: PlayerViewModel) {
                     )
                 }
 
-                WaveSeekBar(position, duration, seekable, { vm.seekTo(it) })
+                WaveSeekBar(position, duration, seekable, { vm.seekTo(it) }, playing = isPlaying)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(formatTime(position), style = MaterialTheme.typography.labelSmall)
                     Text(formatTime(duration), style = MaterialTheme.typography.labelSmall)
@@ -384,7 +407,7 @@ fun PlayerScreen(vm: PlayerViewModel) {
                         onClick = { vm.downloadCurrent() },
                     )
                 }
-                WaveSeekBar(position, duration, seekable, { vm.seekTo(it) }, compact = true)
+                WaveSeekBar(position, duration, seekable, { vm.seekTo(it) }, compact = true, playing = isPlaying)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(formatTime(position), style = MaterialTheme.typography.labelSmall)
                     Text(formatTime(duration), style = MaterialTheme.typography.labelSmall)
@@ -393,14 +416,31 @@ fun PlayerScreen(vm: PlayerViewModel) {
             }
         }
 
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "Очередь",
-            style = MaterialTheme.typography.titleSmall,
-            modifier = Modifier.padding(vertical = 6.dp),
-        )
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 10.dp, bottom = 4.dp, start = 4.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Очередь",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f),
+            )
+            if (queue.isNotEmpty()) {
+                Text(
+                    "${queue.size}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
 
-        LazyColumn(Modifier.fillMaxSize().nestedScroll(nested), state = listState) {
+        LazyColumn(
+            Modifier.fillMaxSize().nestedScroll(nested),
+            state = listState,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp),
+        ) {
             itemsIndexed(queue) { index, entry ->
                 QueueRow(
                     index = index,
@@ -409,7 +449,11 @@ fun PlayerScreen(vm: PlayerViewModel) {
                     onPlay = { vm.playQueueIndex(index) },
                     onRemove = { vm.removeFromQueue(index) },
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                if (index < queue.lastIndex) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f),
+                    )
+                }
             }
         }
     }
@@ -557,13 +601,19 @@ private fun QueueRow(
     Row(
         Modifier
             .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                else Color.Transparent,
+            )
             .clickable(onClick = onPlay)
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            if (isCurrent) "▶" else "${index + 1}",
-            modifier = Modifier.width(22.dp),
+            if (isCurrent) "♪" else "${index + 1}",
+            modifier = Modifier.width(24.dp),
             style = MaterialTheme.typography.labelMedium,
             color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -571,11 +621,17 @@ private fun QueueRow(
             model = entry.artworkUri,
             isLocal = entry.isLocal,
             isCopy = entry.isCopy,
-            modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)),
+            modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)),
         )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(entry.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                entry.title,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            )
             if (entry.artist.isNotBlank()) {
                 Text(
                     entry.artist,
@@ -606,17 +662,24 @@ private fun WaveSeekBar(
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    playing: Boolean = true,
 ) {
     val accent = MaterialTheme.colorScheme.primary
     val muted = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
 
-    val transition = rememberInfiniteTransition(label = "wave")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(durationMillis = 1600, easing = LinearEasing)),
-        label = "phase",
-    )
+    // Волна бежит только пока играет музыка, в паузе не тратим кадры.
+    val phase = if (playing) {
+        val transition = rememberInfiniteTransition(label = "wave")
+        val value by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(tween(durationMillis = 1600, easing = LinearEasing)),
+            label = "phase",
+        )
+        value
+    } else {
+        0f
+    }
 
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }

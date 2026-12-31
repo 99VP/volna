@@ -10,7 +10,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -23,7 +22,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -34,7 +32,7 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 
-/** Палитры повторяют темы сайта «Волна». */
+/** Палитры «Волны»: тёплые тёмные тона вечернего окна и мягкие светлые. */
 data class VolnaPalette(
     val id: String,
     val name: String,
@@ -49,17 +47,17 @@ data class VolnaPalette(
 
 val VolnaPalettes: List<VolnaPalette> = listOf(
     // Пять пар: сверху тёмная, снизу светлая.
-    VolnaPalette("graphite", "Тёмно-синяя", 0xFF0F1115, 0xFF141821, 0xFF1C2230, 0xFFE6E9EF, 0xFF8A93A6, 0xFF5B8CFF),
-    VolnaPalette("dark", "Тёмно-красная", 0xFF111113, 0xFF161618, 0xFF1E1E22, 0xFFE7E7E9, 0xFF8C8C95, 0xFFC15A5F),
-    VolnaPalette("olive", "Тёмно-зелёная", 0xFF111310, 0xFF161A14, 0xFF1E241B, 0xFFE7EAE2, 0xFF8F9782, 0xFF9BB85A),
-    VolnaPalette("rose", "Тёмно-розовая", 0xFF131013, 0xFF1A151A, 0xFF241C23, 0xFFEFE7EE, 0xFFA08FA0, 0xFFE07A9A),
-    VolnaPalette("lilac", "Тёмно-лиловая", 0xFF121018, 0xFF181522, 0xFF211C2E, 0xFFECE7F4, 0xFF9A90AB, 0xFFA98BE0),
-    // Светлые варианты тех же пар.
-    VolnaPalette("light-blue", "Светло-синяя", 0xFFE9EEF6, 0xFFF4F7FB, 0xFFDCE4F0, 0xFF1C2130, 0xFF5F6779, 0xFF3F6FC2, light = true),
-    VolnaPalette("light", "Светло-красная", 0xFFF2F1EE, 0xFFFBFAF8, 0xFFE9E7E2, 0xFF20201E, 0xFF6D6A63, 0xFFC2603F, light = true),
-    VolnaPalette("light-green", "Светло-зелёная", 0xFFE9F1E9, 0xFFF4F8F3, 0xFFDDE9DC, 0xFF1E241E, 0xFF5F6B5F, 0xFF3F8F5A, light = true),
-    VolnaPalette("light-rose", "Светло-розовая", 0xFFF6EBEF, 0xFFFCF5F7, 0xFFEFDDE3, 0xFF2A1E24, 0xFF755A64, 0xFFD2678C, light = true),
-    VolnaPalette("light-lilac", "Светло-лиловая", 0xFFF0ECF7, 0xFFF9F6FC, 0xFFE4DDF0, 0xFF231E2E, 0xFF6A6379, 0xFF9A7BD0, light = true),
+    VolnaPalette("graphite", "Тёмно-синяя", 0xFF0D131A, 0xFF141C26, 0xFF1D2834, 0xFFF0E9DD, 0xFF9AA5B1, 0xFFE3B36A),
+    VolnaPalette("dark", "Тёмно-красная", 0xFF151010, 0xFF1C1515, 0xFF281D1C, 0xFFF1E7E2, 0xFFA39490, 0xFFD9786E),
+    VolnaPalette("olive", "Тёмно-зелёная", 0xFF0F1411, 0xFF151C17, 0xFF1D2820, 0xFFEBE8DC, 0xFF95A090, 0xFFD5B15E),
+    VolnaPalette("rose", "Тёмно-розовая", 0xFF151012, 0xFF1D1518, 0xFF291C21, 0xFFF2E8E8, 0xFFA8959B, 0xFFDD9494),
+    VolnaPalette("lilac", "Тёмно-лиловая", 0xFF121118, 0xFF181722, 0xFF211F2E, 0xFFEEE9F2, 0xFF9D97AE, 0xFFB5A4D6),
+    // Светлые варианты тех же пар: тёплая бумага вместо холодного белого.
+    VolnaPalette("light-blue", "Светло-синяя", 0xFFF2EEE6, 0xFFFBF8F1, 0xFFE7E0D4, 0xFF23201B, 0xFF6B6559, 0xFFA8681C, light = true),
+    VolnaPalette("light", "Светло-красная", 0xFFF5F0E8, 0xFFFCF9F3, 0xFFEADFD4, 0xFF261F1A, 0xFF71665C, 0xFFB34E3C, light = true),
+    VolnaPalette("light-green", "Светло-зелёная", 0xFFF0F2E8, 0xFFF9FAF2, 0xFFE1E6D5, 0xFF22251C, 0xFF666B58, 0xFF6F7F35, light = true),
+    VolnaPalette("light-rose", "Светло-розовая", 0xFFF6EEEC, 0xFFFDF8F6, 0xFFEBDDD9, 0xFF2A211E, 0xFF756661, 0xFFB25A66, light = true),
+    VolnaPalette("light-lilac", "Светло-лиловая", 0xFFF3EFF6, 0xFFFBF8FD, 0xFFE6E0ED, 0xFF251F2E, 0xFF6B6377, 0xFF7E6AA8, light = true),
 )
 
 /** Точка и номер волны при смене темы (доли экрана 0..1). */
@@ -100,7 +98,7 @@ fun VolnaTheme(content: @Composable () -> Unit) {
 
     // Цвета интерфейса едут вслед за волной; при быстром переключении
     // animateColorAsState плавно перехватывает текущее значение.
-    val waveSpec = tween<androidx.compose.ui.graphics.Color>(1150, easing = FastOutSlowInEasing)
+    val waveSpec = tween<Color>(1150, easing = FastOutSlowInEasing)
     val bg2 by animateColorAsState(Color(targetP.bg2), waveSpec, label = "bg2")
     val bg3 by animateColorAsState(Color(targetP.bg3), waveSpec, label = "bg3")
     val text by animateColorAsState(Color(targetP.text), waveSpec, label = "text")
@@ -129,14 +127,12 @@ fun VolnaTheme(content: @Composable () -> Unit) {
     }
 
     // Один общий кадровый цикл: старые волны продолжают идти, даже если
-    // пользователь уже нажал следующую тему. Никакого «входа в круг».
+    // пользователь уже нажал следующую тему.
     LaunchedEffect(waves.size) {
         if (waves.isEmpty()) return@LaunchedEffect
         while (true) {
             withFrameNanos { frameNanos = it }
             val now = System.nanoTime()
-            // Фиксируем только те волны, которые уже полностью накрыли экран.
-            // Незавершённые не удаляем: иначе при быстрых нажатиях цвет прыгает.
             var lastFull = -1
             for (i in waves.indices) {
                 if (now - waves[i].startNanos >= WAVE_NANOS) lastFull = i
@@ -151,8 +147,10 @@ fun VolnaTheme(content: @Composable () -> Unit) {
 
     val colors = if (targetP.light) {
         lightColorScheme(
-            primary = accent,
+            primary = Color(targetP.accent),
             onPrimary = Color(0xFFFFFFFF),
+            primaryContainer = Color(targetP.bg3),
+            onPrimaryContainer = text,
             background = Color.Transparent,
             onBackground = text,
             surface = bg2,
@@ -164,8 +162,8 @@ fun VolnaTheme(content: @Composable () -> Unit) {
         )
     } else {
         darkColorScheme(
-            primary = accent,
-            onPrimary = Color(0xFFFFFFFF),
+            primary = Color(targetP.accent),
+            onPrimary = Color(0xFF1A130A),
             primaryContainer = bg3,
             onPrimaryContainer = text,
             background = Color.Transparent,
@@ -180,45 +178,57 @@ fun VolnaTheme(content: @Composable () -> Unit) {
     }
 
     Box(Modifier.fillMaxSize()) {
-            Canvas(Modifier.fillMaxSize()) {
-                drawRect(Color(basePalette.bg))
-                val now = if (frameNanos > 0L) frameNanos else System.nanoTime()
-                val maxR = hypot(size.width.toDouble(), size.height.toDouble()).toFloat() * 1.08f
-                val wavePath = Path()
-                for (wave in waves) {
-                    val p = ((now - wave.startNanos).toFloat() / WAVE_NANOS)
-                        .coerceIn(0f, 1f)
-                    if (p <= 0f) continue
-                    val cx = wave.x * size.width
-                    val cy = wave.y * size.height
-                    val r = (p * maxR).coerceAtLeast(1f)
-                    // Неровный край — это и есть «волна», а не ровный круг.
-                    val path = wavePath
-                    path.reset()
-                    val steps = 48
-                    val phase = p * 10f
-                    for (i in 0..steps) {
-                        val a = i.toFloat() / steps * 2f * PI.toFloat()
-                        val wobble = 1f + 0.022f * sin(a * 6f + phase)
-                        val rr = r * wobble
-                        val px = cx + cos(a) * rr
-                        val py = cy + sin(a) * rr
-                        if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
-                    }
-                    path.close()
-                    drawPath(path, color = Color(wave.to.bg))
-                    if (p < 0.995f) {
-                        drawPath(
-                            path = path,
-                            color = Color(wave.to.accent).copy(alpha = 0.35f * (1f - p)),
-                            style = Stroke(width = 2.dp.toPx()),
-                        )
-                    }
+        Canvas(Modifier.fillMaxSize()) {
+            drawRect(Color(basePalette.bg))
+            val now = if (frameNanos > 0L) frameNanos else System.nanoTime()
+            val maxR = hypot(size.width.toDouble(), size.height.toDouble()).toFloat() * 1.08f
+            val wavePath = Path()
+            for (wave in waves) {
+                val p = ((now - wave.startNanos).toFloat() / WAVE_NANOS)
+                    .coerceIn(0f, 1f)
+                if (p <= 0f) continue
+                val cx = wave.x * size.width
+                val cy = wave.y * size.height
+                val r = (p * maxR).coerceAtLeast(1f)
+                // Неровный край — это и есть «волна», а не ровный круг.
+                val path = wavePath
+                path.reset()
+                val steps = 48
+                val phase = p * 10f
+                for (i in 0..steps) {
+                    val a = i.toFloat() / steps * 2f * PI.toFloat()
+                    val wobble = 1f + 0.022f * sin(a * 6f + phase)
+                    val rr = r * wobble
+                    val px = cx + cos(a) * rr
+                    val py = cy + sin(a) * rr
+                    if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                }
+                path.close()
+                drawPath(path, color = Color(wave.to.bg))
+                if (p < 0.995f) {
+                    drawPath(
+                        path = path,
+                        color = Color(wave.to.accent).copy(alpha = 0.35f * (1f - p)),
+                        style = Stroke(width = 2.dp.toPx()),
+                    )
                 }
             }
-            MaterialTheme(
-                colorScheme = colors,
-                content = content,
+            // Мягкое тёплое пятно света сверху, как от гирлянды в комнате.
+            drawRect(
+                brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                    colors = listOf(
+                        Color(basePalette.accent).copy(alpha = if (basePalette.light) 0.05f else 0.07f),
+                        Color.Transparent,
+                    ),
+                    startY = 0f,
+                    endY = size.height * 0.42f,
+                ),
             )
         }
+        WinterDecor(Modifier.fillMaxSize())
+        MaterialTheme(
+            colorScheme = colors,
+            content = content,
+        )
+    }
 }

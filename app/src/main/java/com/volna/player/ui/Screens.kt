@@ -60,6 +60,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.foundation.Image
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -228,6 +230,13 @@ fun SearchOverlay(vm: PlayerViewModel, onDismiss: () -> Unit, onPlayed: () -> Un
                             tint = MaterialTheme.colorScheme.primary,
                         )
                     }
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            painterResource(R.drawable.ic_close),
+                            contentDescription = "Закрыть поиск",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -272,7 +281,9 @@ fun SearchOverlay(vm: PlayerViewModel, onDismiss: () -> Unit, onPlayed: () -> Un
                                         vm.playFromSearch(results, index)
                                         onPlayed()
                                     }
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f),
+                                    )
                                 }
                             }
                         }
@@ -343,21 +354,37 @@ fun TrendingScreen(
                     else -> {
                         item {
                             Row(
-                                Modifier.padding(horizontal = 4.dp),
+                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                IconButton(onClick = { vm.playTracks(list, 0) }) {
+                                Text(
+                                    "${list.size} треков",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                FilledTonalButton(
+                                    onClick = { vm.playTracks(list, 0) },
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                        horizontal = 14.dp,
+                                        vertical = 6.dp,
+                                    ),
+                                ) {
                                     Icon(
                                         painterResource(R.drawable.ic_play),
-                                        contentDescription = "Играть все",
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
                                     )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Слушать")
                                 }
                             }
                         }
                         itemsIndexed(list) { index, track ->
                             TrackRow(track) { vm.playTracks(list, index) }
-                            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f),
+                            )
                         }
                     }
                 }
@@ -390,14 +417,49 @@ fun WaveScreen(vm: PlayerViewModel) {
         modifier = Modifier.fillMaxSize(),
     ) {
         LazyColumn(Modifier.fillMaxSize()) {
-            if (local) {
-                item {
-                    Text(
-                        "Офлайн: собрано из музыки на телефоне",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            item {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .height(148.dp)
+                        .clip(RoundedCornerShape(24.dp)),
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.winter_frost),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
                     )
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.Black.copy(alpha = 0.10f),
+                                        Color.Black.copy(alpha = 0.62f),
+                                    ),
+                                ),
+                            ),
+                    )
+                    Column(
+                        Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                    ) {
+                        Text(
+                            "Моя волна",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = Color(0xFFF7F1E6),
+                        )
+                        Text(
+                            if (local) "Офлайн: собрано из музыки на телефоне"
+                            else "Подборка по твоему избранному",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFF7F1E6).copy(alpha = 0.82f),
+                        )
+                    }
                 }
             }
             when {
@@ -413,8 +475,8 @@ fun WaveScreen(vm: PlayerViewModel) {
                         verticalArrangement = Arrangement.Center,
                     ) {
                         Text(
-                            "Добавь любимые треки в избранное — соберу волну по ним. " +
-                                "Без сети волна собирается из музыки на телефоне.",
+                            "Добавь любимые треки в избранное, и здесь появится волна " +
+                                "по твоему вкусу. Без сети она собирается из музыки на телефоне.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodyMedium,
                             textAlign = TextAlign.Center,
@@ -431,21 +493,37 @@ fun WaveScreen(vm: PlayerViewModel) {
                 else -> {
                     item {
                         Row(
-                            Modifier.padding(horizontal = 4.dp),
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            IconButton(onClick = { vm.playTracks(tracks, 0) }) {
+                            Text(
+                                "${tracks.size} треков",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            FilledTonalButton(
+                                onClick = { vm.playTracks(tracks, 0) },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                    horizontal = 14.dp,
+                                    vertical = 6.dp,
+                                ),
+                            ) {
                                 Icon(
                                     painterResource(R.drawable.ic_play),
-                                    contentDescription = "Играть",
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
                                 )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Слушать")
                             }
                         }
                     }
                     itemsIndexed(tracks) { index, track ->
                         TrackRow(track) { vm.playTracks(tracks, index) }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f),
+                        )
                     }
                 }
             }

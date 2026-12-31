@@ -15,10 +15,12 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -86,7 +88,9 @@ import com.volna.player.data.MediaFiles
 import com.volna.player.data.Playlist
 import com.volna.player.data.Track
 import com.volna.player.player.PlayerViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * «Файлы»: локальная музыка, избранное/история и плейлисты.
@@ -143,20 +147,54 @@ fun FilesScreen(
 
     Column(Modifier.fillMaxSize().then(swipeModifier)) {
         if (!playlistOpen) {
-            TabRow(
-                selectedTabIndex = tabsPager.currentPage,
-                containerColor = MaterialTheme.colorScheme.background,
-                contentColor = MaterialTheme.colorScheme.primary,
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 listOf("Локальная", "Музыка", "Плейлисты").forEachIndexed { index, title ->
-                    Tab(
-                        selected = tabsPager.currentPage == index,
-                        onClick = {
-                            scope.launch { tabsPager.animateScrollToPage(index) }
-                            if (index != 2) onPlaylistDetail(false, null)
+                    val selected = tabsPager.currentPage == index
+                    val bg by animateColorAsState(
+                        targetValue = if (selected) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                        } else {
+                            Color.Transparent
                         },
-                        text = { Text(title, maxLines = 1, style = MaterialTheme.typography.labelLarge) },
+                        animationSpec = tween(180),
+                        label = "tabBg",
                     )
+                    val fg by animateColorAsState(
+                        targetValue = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        animationSpec = tween(180),
+                        label = "tabFg",
+                    )
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(bg)
+                            .clickable {
+                                scope.launch { tabsPager.animateScrollToPage(index) }
+                                if (index != 2) onPlaylistDetail(false, null)
+                            }
+                            .padding(vertical = 9.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            title,
+                            maxLines = 1,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = fg,
+                        )
+                    }
                 }
             }
         }
@@ -477,50 +515,63 @@ private fun MusicTab(vm: PlayerViewModel) {
     var histExpanded by remember { mutableStateOf(false) }
     var dislikedExpanded by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var transferExport by remember { mutableStateOf<Boolean?>(null) }
-    var includeFavorites by remember { mutableStateOf(true) }
-    var includePlaylists by remember { mutableStateOf(true) }
-    var includeLocal by remember { mutableStateOf(false) }
-
-    fun transferOptions() = LibraryTransferOptions(
-        favorites = includeFavorites,
-        playlists = includePlaylists,
-        local = includeLocal,
+    val transferOptions = LibraryTransferOptions(
+        favorites = true,
+        playlists = true,
+        local = true,
+        history = true,
+        disliked = true,
+        downloaded = true,
     )
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
     ) { uri ->
         if (uri != null) {
-            val ok = runCatching {
-                val text = vm.exportLibrary(transferOptions())
-                context.contentResolver.openOutputStream(uri)?.use {
-                    it.write(text.toByteArray(Charsets.UTF_8))
-                } ?: error("Нет доступа")
-            }.isSuccess
-            Toast.makeText(
-                context,
-                if (ok) "Экспортировано" else "Не удалось экспортировать",
-                Toast.LENGTH_SHORT,
-            ).show()
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val text = vm.exportLibrary(transferOptions)
+                        context.contentResolver.openOutputStream(uri)?.use {
+                            it.write(text.toByteArray(Charsets.UTF_8))
+                        } ?: error("Нет доступа к файлу")
+                    }.isSuccess
+                }
+                Toast.makeText(
+                    context,
+                    if (ok) "Сохранено в файл" else "Не удалось сохранить файл",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
         }
     }
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
-            val ok = runCatching {
-                val text = context.contentResolver.openInputStream(uri)
-                    ?.bufferedReader()
-                    ?.use { it.readText() }
-                    ?: error("Не удалось прочитать файл")
-                vm.importLibrary(text, transferOptions())
-            }.isSuccess
-            Toast.makeText(
-                context,
-                if (ok) "Импортировано" else "Не удалось импортировать",
-                Toast.LENGTH_SHORT,
-            ).show()
+            scope.launch {
+                val message = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val text = context.contentResolver.openInputStream(uri)
+                            ?.bufferedReader()
+                            ?.use { it.readText() }
+                            ?: error("Не удалось прочитать файл")
+                        val result = vm.importLibrary(text, transferOptions)
+                        val total = result.favorites + result.playlists + result.local +
+                            result.history + result.disliked + result.downloaded
+                        if (total == 0) {
+                            "Всё уже есть, дубли не добавлены"
+                        } else {
+                            "Перенесено: избранное ${result.favorites}, " +
+                                "плейлисты ${result.playlists}, история ${result.history}, " +
+                                "дизлайки ${result.disliked}, скачанное ${result.downloaded}"
+                        }
+                    }.getOrElse { "Не удалось импортировать: ${it.message ?: "файл повреждён"}" }
+                }
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -677,24 +728,19 @@ private fun MusicTab(vm: PlayerViewModel) {
     transferExport?.let { export ->
         AlertDialog(
             onDismissRequest = { transferExport = null },
-            title = { Text(if (export) "Экспорт" else "Импорт") },
+            title = { Text(if (export) "Сохранить библиотеку" else "Перенести библиотеку") },
             text = {
-                Column {
-                    Text(
-                        "Что перенести",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    TransferCheck("Избранное", includeFavorites) {
-                        includeFavorites = it
-                    }
-                    TransferCheck("Плейлисты", includePlaylists) {
-                        includePlaylists = it
-                    }
-                    TransferCheck("Локальные теги", includeLocal) {
-                        includeLocal = it
-                    }
-                }
+                Text(
+                    if (export) {
+                        "В файл попадут избранное, плейлисты, история, дизлайки, " +
+                            "скачанные треки и правки локальных файлов."
+                    } else {
+                        "Перенесёт избранное, плейлисты, историю, дизлайки, скачанные " +
+                            "треки и правки локальных файлов. То, что уже есть, " +
+                            "не продублируется. Подойдёт только файл, сохранённый Волной."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             },
             confirmButton = {
                 TextButton(
@@ -708,33 +754,14 @@ private fun MusicTab(vm: PlayerViewModel) {
                             )
                         }
                     },
-                    enabled = includeFavorites || includePlaylists || includeLocal,
                 ) {
-                    Text(if (export) "Экспортировать" else "Импортировать")
+                    Text(if (export) "Сохранить" else "Выбрать файл")
                 }
             },
             dismissButton = {
                 TextButton(onClick = { transferExport = null }) { Text("Отмена") }
             },
         )
-    }
-}
-
-@Composable
-private fun TransferCheck(
-    label: String,
-    checked: Boolean,
-    onChange: (Boolean) -> Unit,
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable { onChange(!checked) }
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Checkbox(checked = checked, onCheckedChange = onChange)
-        Text(label, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

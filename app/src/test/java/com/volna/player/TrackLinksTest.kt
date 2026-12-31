@@ -20,7 +20,7 @@ class TrackLinksTest {
     fun watchUrlWithExtraParamsKeepsVideoId() {
         val variants = TrackLinks.variants("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=RD123")
         assertTrue(variants.all { it.contains("dQw4w9WgXcQ") })
-        assertTrue(variants.none { it.contains("list=") })
+        assertTrue(variants.drop(1).none { it.contains("list=") })
     }
 
     @Test

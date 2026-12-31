@@ -160,6 +160,7 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
     val bypass by SettingsStore.bypass.collectAsState()
     val externalProxy by SettingsStore.proxy.collectAsState()
     val bypassState by ProxyRuntime.state.collectAsState()
+    val decorations by SettingsStore.decorations.collectAsState()
     val updateInfo by vm.updateInfo.collectAsState()
     val updateProgress by vm.updateProgress.collectAsState()
     val updateReady by vm.updateReady.collectAsState()
@@ -169,7 +170,7 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
 
     var showMines by remember { mutableStateOf(false) }
     var showSudoku by remember { mutableStateOf(false) }
-    var cacheTick by remember { mutableStateOf(0) }
+    var cacheTick by remember { mutableIntStateOf(0) }
     var cacheMessage by remember { mutableStateOf<String?>(null) }
     var cacheUsages by remember { mutableStateOf<List<CacheManager.Usage>>(emptyList()) }
     var cacheTotal by remember { mutableLongStateOf(0L) }
@@ -197,88 +198,130 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
         return
     }
 
-    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize().edgeSwipeBack { onBack() }) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        modifier = Modifier.fillMaxSize().edgeSwipeBack { onBack() },
+    ) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .padding(top = if (decorations) 40.dp else 0.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 2.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Назад")
+                }
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .pointerInput(Unit) {
+                            detectTapGestures(onLongPress = { vm.toggleDeveloper() })
+                        },
                 ) {
-                    IconButton(onClick = onBack) {
-                        Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Назад")
-                    }
                     Text(
                         "Настройки",
                         style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier
-                            .weight(1f)
-                            .pointerInput(Unit) {
-                                detectTapGestures(
-                                    onLongPress = { vm.toggleDeveloper() },
-                                )
-                            },
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    )
+                    Text(
+                        "Тихий вечер, тёплый свет и музыка",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp),
+            ) {
+                SettingsGroup(title = "Оформление") {
+                    val pairNames = listOf("Синяя", "Красная", "Зелёная", "Розовая", "Лиловая")
+                    Row(Modifier.fillMaxWidth()) {
+                        VolnaPalettes.take(5).forEach { palette ->
+                            ThemeChip(
+                                palette = palette,
+                                selected = palette.id == theme,
+                                onClick = { SettingsStore.setTheme(palette.id) },
+                                modifier = Modifier.weight(1f).aspectRatio(1f).padding(4.dp),
+                            )
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth()) {
+                        VolnaPalettes.drop(5).forEach { palette ->
+                            ThemeChip(
+                                palette = palette,
+                                selected = palette.id == theme,
+                                onClick = { SettingsStore.setTheme(palette.id) },
+                                modifier = Modifier.weight(1f).aspectRatio(1f).padding(4.dp),
+                            )
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth()) {
+                        pairNames.forEach { name ->
+                            Text(
+                                name,
+                                modifier = Modifier.weight(1f),
+                                textAlign = TextAlign.Center,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    Text(
+                        "Сейчас: ${VolnaPalettes.firstOrNull { it.id == theme }?.name.orEmpty()}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Зимние украшения", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "Ветки, гирлянда и снег на фоне",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = decorations,
+                            onCheckedChange = { SettingsStore.setDecorations(it) },
+                        )
+                    }
+                    Text(
+                        "Размер обложки",
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                    )
+                    LineSlider(
+                        value = artworkScale,
+                        valueRange = 0.6f..1.4f,
+                        onValueChange = { SettingsStore.setArtworkScale(it) },
                     )
                 }
 
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp),
-                ) {
-                    SectionTitle("Тема")
-                    Column(Modifier.fillMaxWidth()) {
-                        val pairNames = listOf("Синяя", "Красная", "Зелёная", "Розовая", "Лиловая")
-                        Row(Modifier.fillMaxWidth()) {
-                            VolnaPalettes.take(5).forEach { palette ->
-                                ThemeChip(
-                                    palette = palette,
-                                    selected = palette.id == theme,
-                                    onClick = { SettingsStore.setTheme(palette.id) },
-                                    modifier = Modifier.weight(1f).aspectRatio(1f).padding(4.dp),
-                                )
-                            }
-                        }
-                        Row(Modifier.fillMaxWidth()) {
-                            VolnaPalettes.drop(5).forEach { palette ->
-                                ThemeChip(
-                                    palette = palette,
-                                    selected = palette.id == theme,
-                                    onClick = { SettingsStore.setTheme(palette.id) },
-                                    modifier = Modifier.weight(1f).aspectRatio(1f).padding(4.dp),
-                                )
-                            }
-                        }
-                        Row(Modifier.fillMaxWidth()) {
-                            pairNames.forEach { name ->
-                                Text(
-                                    name,
-                                    modifier = Modifier.weight(1f),
-                                    textAlign = TextAlign.Center,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                        Text(
-                            VolnaPalettes.firstOrNull { it.id == theme }?.name.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 6.dp),
-                        )
-                    }
-
+                SettingsGroup(title = "Сеть") {
                     val bypassText = when (bypassState) {
                         BypassState.READY -> "Работает"
                         BypassState.STARTING -> "Запуск…"
                         BypassState.DIRECT -> "Не требуется"
-                        BypassState.VPN_ACTIVE -> "Не работает"
+                        BypassState.VPN_ACTIVE -> "Не работает при включённом VPN"
                         BypassState.FAILED -> "Не удалось"
                         BypassState.DISABLED -> "Выключено"
                     }
                     Row(
-                        Modifier.fillMaxWidth().padding(top = 12.dp),
+                        Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
@@ -303,8 +346,8 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
                         TextButton(onClick = { ProxyRuntime.retry(context) }) { Text("Проверить") }
                     }
                     ExpandableSection(
-                        title = "Сеть",
-                        summary = "Прокси",
+                        title = "Прокси",
+                        summary = "Необязательно",
                     ) {
                         OutlinedTextField(
                             value = externalProxy,
@@ -320,159 +363,210 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
                             modifier = Modifier.padding(top = 6.dp),
                         )
                     }
+                }
 
-                    SectionTitle("Размер обложки")
-                    LineSlider(
-                        value = artworkScale,
-                        valueRange = 0.6f..1.4f,
-                        onValueChange = { SettingsStore.setArtworkScale(it) },
-                    )
-
-                    ExpandableSection(
-                        title = "Игры",
-                        summary = "",
-                    ) {
+                SettingsGroup(title = "Обновление") {
+                    val info = updateInfo
+                    if (info != null) {
+                        Text(
+                            "Доступна версия ${info.version.ifBlank { "обновление" }}",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        if (info.notes.isNotBlank()) {
+                            Text(
+                                info.notes.take(420),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                        if (updateDownloading) {
+                            val p = updateProgress
+                            if (p == null) {
+                                LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
+                            } else {
+                                LinearProgressIndicator(
+                                    progress = { p },
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                )
+                            }
+                        } else if (updateReady) {
+                            LinearProgressIndicator(
+                                progress = { 1f },
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            )
+                        }
                         Row(
-                            Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(top = 4.dp),
                         ) {
-                            OutlinedButton(
-                                onClick = { showMines = true },
+                            Button(
+                                onClick = {
+                                    if (updateReady) vm.requestInstall()
+                                    else vm.downloadAndInstallUpdate()
+                                },
+                                enabled = !updateDownloading,
+                            ) {
+                                Text(
+                                    when {
+                                        updateReady -> "Установить"
+                                        updateDownloading -> "Скачивается…"
+                                        info.apkUrl == null -> "Открыть GitHub"
+                                        else -> "Скачать"
+                                    },
+                                )
+                            }
+                            TextButton(onClick = { vm.openUpdateRelease() }) { Text("На GitHub") }
+                        }
+                    } else {
+                        Text(
+                            if (updateChecking) "Проверяю…" else "У вас последняя версия",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(
+                        onClick = { vm.checkForUpdates(force = true) },
+                        enabled = !updateChecking,
+                    ) { Text("Проверить обновления") }
+                    updateError?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    Text(
+                        "При установке Google Play Защита может предложить проверить " +
+                            "приложение. Для APK не из магазина это обычное окно: " +
+                            "можно нажать «Установить без проверки».",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+
+                SettingsGroup(title = "Данные") {
+                    cacheUsages.forEach { usage ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                usage.label,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f),
-                            ) { Text("Сапёр") }
-                            OutlinedButton(
-                                onClick = { showSudoku = true },
-                                modifier = Modifier.weight(1f),
-                            ) { Text("Судоку") }
+                            )
+                            Text(
+                                CacheManager.format(usage.bytes),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = {
+                        scope.launch {
+                            val freed = withContext(Dispatchers.IO) {
+                                val bytes = CacheManager.clearRuntime(context)
+                                context.imageLoader.diskCache?.clear()
+                                bytes
+                            }
+                            context.imageLoader.memoryCache?.clear()
+                            vm.clearCaches()
+                            cacheTick++
+                            cacheMessage = "Очищено ${CacheManager.format(freed)}"
+                        }
+                    }) { Text("Очистить кэш · ${CacheManager.format(cacheTotal)}") }
+                    cacheMessage?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                }
 
+                SettingsGroup(title = "Ещё") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { showMines = true },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Сапёр") }
+                        OutlinedButton(
+                            onClick = { showSudoku = true },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Судоку") }
+                    }
                     if (developer) {
-                        SectionTitle("Режим разработчика")
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("god mode", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
                             Switch(checked = godMode, onCheckedChange = { SettingsStore.setGodMode(it) })
                         }
                     }
-
-                    val info = updateInfo
-                    ExpandableSection(
-                        title = "Обновление",
-                        summary = "",
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        if (info != null) {
-                            Text(
-                                "Доступна версия ${info.version.ifBlank { "обновление" }}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            if (updateDownloading) {
-                                val p = updateProgress
-                                if (p == null) {
-                                    LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
-                                } else {
-                                    LinearProgressIndicator(
-                                        progress = { p },
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                                    )
-                                }
-                            } else if (updateReady) {
-                                LinearProgressIndicator(
-                                    progress = { 1f },
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                                )
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Button(
-                                    onClick = {
-                                        if (updateReady) vm.installUpdate() else vm.downloadAndInstallUpdate()
-                                    },
-                                    enabled = !updateDownloading,
-                                ) {
-                                    Text(
-                                        when {
-                                            updateReady -> "Установить"
-                                            updateDownloading -> "Скачивается…"
-                                            info.apkUrl == null -> "Открыть GitHub"
-                                            else -> "Скачать"
-                                        },
-                                    )
-                                }
-                                TextButton(onClick = { vm.openUpdateRelease() }) { Text("На GitHub") }
-                            }
-                        } else {
-                            Text(
-                                if (updateChecking) "Проверяю…" else "У вас последняя версия",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        TextButton(
-                            onClick = { vm.checkForUpdates(force = true) },
-                            enabled = !updateChecking,
-                        ) { Text("Проверить обновления") }
-                        updateError?.let {
-                            Text(
-                                it,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
+                        OutlinedButton(
+                            onClick = { showDiagnostics = true },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Диагностика") }
+                        OutlinedButton(
+                            onClick = { showPrivacy = true },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Приватность") }
                     }
-
-                    ExpandableSection(
-                        title = "Данные",
-                        summary = "Кэш: ${CacheManager.format(cacheTotal)}",
-                    ) {
-                        Column {
-                            cacheUsages.forEach { usage ->
-                                Text(
-                                    "${usage.label}: ${CacheManager.format(usage.bytes)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedButton(onClick = {
-                            scope.launch {
-                                val freed = withContext(Dispatchers.IO) {
-                                    val bytes = CacheManager.clearRuntime(context)
-                                    context.imageLoader.diskCache?.clear()
-                                    bytes
-                                }
-                                context.imageLoader.memoryCache?.clear()
-                                vm.clearCaches()
-                                cacheTick++
-                                cacheMessage = "Очищено ${CacheManager.format(freed)}"
-                            }
-                        }) { Text("Очистить кэш") }
-                        cacheMessage?.let {
-                            Text(
-                                it,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(onClick = { showDiagnostics = true }) { Text("Диагностика") }
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(onClick = { showPrivacy = true }) {
-                        Text("Политика конфиденциальности")
-                    }
-
-                    Spacer(Modifier.height(28.dp))
-                    Text(
-                        "Версия ${shortVersionName()}",
-                        modifier = Modifier.fillMaxWidth(),
-                        textAlign = TextAlign.End,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(16.dp))
                 }
+
+                Spacer(Modifier.height(20.dp))
+                Text(
+                    "Волна ${shortVersionName()} · без аккаунтов, рекламы и аналитики",
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(20.dp))
             }
+        }
+    }
+}
+
+@Composable
+private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .width(4.dp)
+                    .height(16.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(MaterialTheme.colorScheme.primary),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            content()
+        }
     }
 }
 

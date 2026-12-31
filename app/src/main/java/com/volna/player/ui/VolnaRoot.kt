@@ -27,6 +27,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
@@ -73,6 +74,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -132,6 +134,9 @@ fun VolnaRoot(
     val updateInfo by vm.updateInfo.collectAsState()
     val updateProgress by vm.updateProgress.collectAsState()
     val updateDismissed by vm.updateDismissed.collectAsState()
+    val updateReady by vm.updateReady.collectAsState()
+    val installHint by vm.installHint.collectAsState()
+    val decorations by com.volna.player.data.SettingsStore.decorations.collectAsState()
 
     val pagerState = rememberPagerState(initialPage = PLAYER_PAGE) { 5 }
     val scope = rememberCoroutineScope()
@@ -302,7 +307,16 @@ fun VolnaRoot(
                         }
                     },
                 ) { padding ->
-                    Column(Modifier.padding(padding).fillMaxSize()) {
+                    Column(
+                        Modifier
+                            .padding(padding)
+                            .padding(
+                                top = if (decorations && !watchFullscreen &&
+                                    playlistDetail == null
+                                ) 40.dp else 0.dp,
+                            )
+                            .fillMaxSize(),
+                    ) {
                         if (!watchFullscreen && playlistDetail == null) {
                             val podborCard = podborMoodCard(podborMood)
                                 ?: podborFeedCard(podborFeed)
@@ -385,8 +399,12 @@ fun VolnaRoot(
                             UpdateBanner(
                                 info = info,
                                 progress = updateProgress,
+                                ready = updateReady,
                                 onDismiss = { vm.dismissUpdate() },
-                                onUpdate = { vm.downloadAndInstallUpdate() },
+                                onUpdate = {
+                                    if (updateReady) vm.requestInstall()
+                                    else vm.downloadAndInstallUpdate()
+                                },
                             )
                         }
                         Box(Modifier.weight(1f)) {
@@ -514,6 +532,28 @@ fun VolnaRoot(
                 )
             }
 
+            if (installHint) {
+                AlertDialog(
+                    onDismissRequest = { vm.dismissInstallHint() },
+                    title = { Text("Установка обновления") },
+                    text = {
+                        Text(
+                            "Откроется системный установщик. Google Play Защита может " +
+                                "предложить проверить приложение, потому что Волна " +
+                                "устанавливается не из магазина. Это обычное окно. " +
+                                "Чтобы установить сразу, выберите «Установить без проверки». " +
+                                "Проверка тоже безопасна, но занимает время.",
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { vm.confirmInstall() }) { Text("Установить") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { vm.dismissInstallHint() }) { Text("Отмена") }
+                    },
+                )
+            }
+
             OnboardingTips()
         }
     }
@@ -524,38 +564,68 @@ fun VolnaRoot(
 private fun UpdateBanner(
     info: com.volna.player.update.UpdateInfo,
     progress: Float?,
+    ready: Boolean,
     onDismiss: () -> Unit,
     onUpdate: () -> Unit,
 ) {
-    Surface(color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer) {
-        Column(Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Доступно ${info.version}",
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Новая версия ${info.version}",
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        when {
+                            ready -> "Скачано, можно установить"
+                            progress != null -> "Скачиваю…"
+                            else -> "Вышло обновление"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 TextButton(
                     onClick = onUpdate,
                     enabled = progress == null,
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp),
                 ) {
-                    Text(if (progress == null) "Обновить" else "…")
+                    Text(
+                        when {
+                            ready -> "Установить"
+                            progress != null -> "${(progress * 100).toInt()}%"
+                            else -> "Обновить"
+                        },
+                    )
                 }
-                IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
                     Icon(
                         painterResource(R.drawable.ic_close),
                         contentDescription = "Закрыть",
                         modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
             if (progress != null) {
                 LinearProgressIndicator(
                     progress = { progress },
-                    modifier = Modifier.fillMaxWidth().height(2.dp),
+                    modifier = Modifier.fillMaxWidth().height(3.dp).padding(horizontal = 12.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.18f),
                 )
             }
         }
@@ -604,13 +674,30 @@ private fun VolnaBottomBar(
     )
     Surface(color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.navigationBarsPadding()) {
-            Row(Modifier.fillMaxWidth().height(58.dp)) {
+            androidx.compose.material3.HorizontalDivider(
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f),
+            )
+            Row(Modifier.fillMaxWidth().height(62.dp).padding(horizontal = 4.dp)) {
                 items.forEachIndexed { index, item ->
                     val selected = if (item.page == PLAYER_PAGE) {
                         page == PLAYER_PAGE || page == WATCH_PAGE
                     } else {
                         page == item.page
                     }
+                    val tint by androidx.compose.animation.animateColorAsState(
+                        targetValue = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        animationSpec = tween(200),
+                        label = "navTint",
+                    )
+                    val pill by androidx.compose.animation.core.animateFloatAsState(
+                        targetValue = if (selected) 1f else 0f,
+                        animationSpec = tween(220, easing = FastOutSlowInEasing),
+                        label = "navPill",
+                    )
                     Column(
                         Modifier
                             .weight(1f)
@@ -629,29 +716,35 @@ private fun VolnaBottomBar(
                     ) {
                         Box(
                             Modifier
-                                .width(48.dp)
-                                .height(26.dp)
-                                .clip(CircleShape)
+                                .width(52.dp)
+                                .height(30.dp)
+                                .clip(RoundedCornerShape(15.dp))
                                 .background(
-                                    if (selected) {
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                                    } else {
-                                        Color.Transparent
-                                    },
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f * pill),
                                 ),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 painterResource(item.icon),
                                 contentDescription = item.label,
-                                modifier = Modifier.size(24.dp),
-                                tint = if (selected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .graphicsLayer {
+                                        val s = 1f + 0.06f * pill
+                                        scaleX = s
+                                        scaleY = s
+                                    },
+                                tint = tint,
                             )
                         }
+                        Text(
+                            item.label,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = tint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
                     }
                 }
             }
@@ -673,7 +766,7 @@ private fun Header(
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 2.dp),
+            .padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (showBack) {
@@ -681,7 +774,7 @@ private fun Header(
                 Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "На плеер")
             }
         } else {
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
         }
         if (icon != null) {
             Icon(
@@ -692,7 +785,14 @@ private fun Header(
             )
             Spacer(Modifier.width(8.dp))
         }
-        Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+        Text(
+            title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
         IconButton(onClick = onShare) {
             Icon(painterResource(R.drawable.ic_share), contentDescription = "Поделиться")
         }
@@ -713,44 +813,102 @@ private fun Header(
 private fun MiniPlayer(vm: PlayerViewModel, onExpand: () -> Unit) {
     val now by vm.now.collectAsState()
     val isPlaying by vm.isPlaying.collectAsState()
+    val position by vm.position.collectAsState()
+    val duration by vm.duration.collectAsState()
     val current = now ?: return
+    val progress = if (duration > 0L) {
+        (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    var drag by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var dragging by remember { androidx.compose.runtime.mutableStateOf(false) }
+    val offsetY by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (dragging) drag else 0f,
+        animationSpec = if (dragging) tween(0) else tween(180),
+        label = "miniDrag",
+    )
 
-    Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
-        Row(
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        shadowElevation = 8.dp,
+    ) {
+        Column(
             Modifier
                 .fillMaxWidth()
-                .height(60.dp)
-                .clickable { onExpand() }
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .graphicsLayer { translationY = offsetY },
         ) {
-            VolnaArtwork(
-                model = current.artworkUri,
-                isLocal = current.isLocal,
-                isCopy = current.isCopy,
-                modifier = Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)),
-            )
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                MarqueeTitle(
-                    text = current.title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    textAlign = TextAlign.Start,
-                    modifier = Modifier.fillMaxWidth(),
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                dragging = true
+                                drag = 0f
+                            },
+                            onVerticalDrag = { _, dy ->
+                                drag = (drag + dy).coerceIn(-160f, 0f)
+                            },
+                            onDragEnd = {
+                                dragging = false
+                                if (drag < -36f) onExpand()
+                                drag = 0f
+                            },
+                            onDragCancel = {
+                                dragging = false
+                                drag = 0f
+                            },
+                        )
+                    }
+                    .clickable { onExpand() }
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                VolnaArtwork(
+                    model = current.artworkUri,
+                    isLocal = current.isLocal,
+                    isCopy = current.isCopy,
+                    modifier = Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)),
                 )
-                Text(
-                    current.artist.ifBlank { "Без исполнителя" },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    MarqueeTitle(
+                        text = current.title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Start,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        current.artist.ifBlank { "Без исполнителя" },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = { vm.togglePlayPause() }) {
+                    Icon(
+                        painterResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
+                        contentDescription = "Играть/пауза",
+                        modifier = Modifier.size(28.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
-            IconButton(onClick = { vm.togglePlayPause() }) {
-                Icon(
-                    painterResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
-                    contentDescription = "Играть/пауза",
-                    modifier = Modifier.size(24.dp),
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.14f)),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth(progress)
+                        .fillMaxHeight()
+                        .background(MaterialTheme.colorScheme.primary),
                 )
             }
         }

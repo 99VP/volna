@@ -66,6 +66,10 @@ object SettingsStore {
     private val _proxy = MutableStateFlow("")
     val proxy: StateFlow<String> = _proxy.asStateFlow()
 
+    /** Зимние украшения: еловые ветки, гирлянда и снег. */
+    private val _decorations = MutableStateFlow(true)
+    val decorations: StateFlow<Boolean> = _decorations.asStateFlow()
+
     fun init(context: Context) {
         if (prefs != null) return
         val p = context.applicationContext
@@ -86,6 +90,7 @@ object SettingsStore {
         _bypass.value = p.getBoolean("bypass", true)
         _bypassStrategy.value = p.getInt("bypassStrategy", -1)
         _proxy.value = p.getString("proxy", "").orEmpty()
+        _decorations.value = p.getBoolean("decorations", true)
         if (p.contains("xrayLink") || p.contains("xrayEnabled")) {
             p.edit().remove("xrayLink").remove("xrayEnabled").apply()
         }
@@ -98,6 +103,11 @@ object SettingsStore {
     fun setTheme(id: String) {
         _theme.value = id
         prefs?.edit()?.putString("theme", id)?.apply()
+    }
+
+    fun setDecorations(enabled: Boolean) {
+        _decorations.value = enabled
+        prefs?.edit()?.putBoolean("decorations", enabled)?.apply()
     }
 
     fun setArtworkScale(value: Float) {
