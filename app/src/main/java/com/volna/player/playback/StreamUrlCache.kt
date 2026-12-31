@@ -25,6 +25,11 @@ object StreamUrlCache {
         }
     }
 
+    fun invalidate(pageUrl: String) {
+        cache.remove(pageUrl)
+        cache.remove("fallback:$pageUrl")
+    }
+
     fun getFallback(pageUrl: String): String? = get("fallback:$pageUrl")
 
     fun putFallback(pageUrl: String, url: String) {

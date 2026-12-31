@@ -66,6 +66,7 @@ class PlaybackService : MediaSessionService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var bufferingSince = 0L
+    private val errorAttempts = ConcurrentHashMap<String, Int>()
     private val prefetching = ConcurrentHashMap.newKeySet<String>()
 
     private fun diag(msg: String) {
@@ -141,36 +142,55 @@ class PlaybackService : MediaSessionService() {
                 bufferingSince = 0L
                 val item = player.currentMediaItem
                 val index = player.currentMediaItemIndex
-                if (item != null && index in 0 until player.mediaItemCount) {
-                    val uri = item.localConfiguration?.uri
-                    val page = if (uri?.scheme == VolnaResolver.SCHEME) {
-                        uri.getQueryParameter("url")
-                    } else null
-                    val title = item.mediaMetadata.title?.toString().orEmpty()
-                    if (page != null && title.isNotBlank()) {
-                        scope.launch {
-                            val direct = withContext(Dispatchers.IO) {
-                                runCatching { OnlineRepository.resolve(page) }.map { it.url }
-                                    .getOrNull()
-                            }
-                            if (direct != null && index in 0 until player.mediaItemCount) {
-                                StreamUrlCache.put(page, direct)
-                                player.replaceMediaItem(
-                                    index,
-                                    item.buildUpon().setUri(Uri.parse(direct)).build(),
-                                )
-                                player.prepare()
-                                player.play()
-                            }
-                        }
+                if (item == null || index !in 0 until player.mediaItemCount) {
+                    skipNext(player)
+                    return
+                }
+                val uri = item.localConfiguration?.uri
+                val page = if (uri?.scheme == VolnaResolver.SCHEME) {
+                    uri.getQueryParameter("url")
+                } else null
+                if (page.isNullOrBlank()) {
+                    skipNext(player)
+                    return
+                }
+                val attempts = errorAttempts.getOrDefault(item.mediaId, 0)
+                if (attempts >= MAX_ERROR_RETRIES) {
+                    errorAttempts.remove(item.mediaId)
+                    skipNext(player)
+                    return
+                }
+                errorAttempts[item.mediaId] = attempts + 1
+                val mediaId = item.mediaId
+                // Повторяем тот же трек: заново получаем поток по другому
+                // адресу этого же ролика. Другую песню не подставляем.
+                scope.launch {
+                    val direct = withContext(Dispatchers.IO) {
+                        StreamUrlCache.invalidate(page)
+                        runCatching { OnlineRepository.resolveSameTrack(page) }.getOrNull()
+                    }
+                    val target = player.currentMediaItem
+                    if (direct != null && target != null && target.mediaId == mediaId &&
+                        player.currentMediaItemIndex == index
+                    ) {
+                        StreamUrlCache.put(page, direct)
+                        val retryUri = (target.localConfiguration?.uri ?: return@launch)
+                            .buildUpon().appendQueryParameter("retry", attempts.toString()).build()
+                        player.replaceMediaItem(index, target.buildUpon().setUri(retryUri).build())
+                        player.prepare()
+                        player.play()
+                    } else if (target != null && target.mediaId == mediaId) {
+                        skipNext(player)
                     }
                 }
-                skipNext(player)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState != Player.STATE_BUFFERING) bufferingSince = 0L
-                if (playbackState == Player.STATE_READY) prefetchUpcoming(player)
+                if (playbackState == Player.STATE_READY) {
+                    player.currentMediaItem?.mediaId?.let(errorAttempts::remove)
+                    prefetchUpcoming(player)
+                }
             }
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -428,5 +448,6 @@ class PlaybackService : MediaSessionService() {
     companion object {
         const val ACTION_LIKE = "com.volna.player.LIKE"
         const val ACTION_REPEAT = "com.volna.player.REPEAT"
+        private const val MAX_ERROR_RETRIES = 2
     }
 }

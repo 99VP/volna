@@ -23,12 +23,11 @@ class VolnaResolver : ResolvingDataSource.Resolver {
         val uri = dataSpec.uri
         if (uri.scheme != SCHEME) return dataSpec
         val page = uri.getQueryParameter("url") ?: return dataSpec
-        val title = uri.getQueryParameter("title")
-        val direct = StreamUrlCache.get(page) ?: resolve(page, title)
+        val direct = StreamUrlCache.get(page) ?: resolve(page)
         return dataSpec.withUri(Uri.parse(direct))
     }
 
-    private fun resolve(page: String, title: String?): String {
+    private fun resolve(page: String): String {
         val direct = runCatching {
             runBlocking { OnlineRepository.resolve(page) }.url
         }.getOrNull()
@@ -36,16 +35,13 @@ class VolnaResolver : ResolvingDataSource.Resolver {
             StreamUrlCache.put(page, direct)
             return direct
         }
-
-        // Основной источник не отдал поток - пробуем найти этот трек на SoundCloud.
-        if (!title.isNullOrBlank()) {
-            val alt = runCatching {
-                runBlocking { OnlineRepository.resolveFallback(title) }
-            }.getOrNull()
-            if (!alt.isNullOrBlank()) {
-                StreamUrlCache.put(page, alt)
-                return alt
-            }
+        // Повторяем тот же трек по другим адресам YouTube.
+        val alt = runCatching {
+            runBlocking { OnlineRepository.resolveSameTrack(page) }
+        }.getOrNull()
+        if (!alt.isNullOrBlank()) {
+            StreamUrlCache.put(page, alt)
+            return alt
         }
         throw IOException("Не удалось получить аудиопоток")
     }

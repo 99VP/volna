@@ -228,6 +228,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val _updateReady = MutableStateFlow(false)
     val updateReady: StateFlow<Boolean> = _updateReady.asStateFlow()
 
+    /** Подсказка перед установщиком про окно Google Play Защиты. */
+    private val _installHint = MutableStateFlow(false)
+    val installHint: StateFlow<Boolean> = _installHint.asStateFlow()
+
     /** После перехода в настройки разрешения установки повторяем установку. */
     private var pendingInstall = false
 
@@ -273,6 +277,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Запрос на воспроизведение, пока контроллер ещё поднимается. */
     private var pendingPlay: Pair<List<Track>, Int>? = null
+    private var searchJob: Job? = null
+    private var searchGeneration = 0
     private var lastPlaybackSave = 0L
     private var restoringPlayback = false
 
@@ -676,7 +682,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { store.addSearch(q) }
         }
 
-        viewModelScope.launch {
+        // Новый запрос отменяет предыдущий, чтобы старые результаты
+        // не перезаписали свежие при быстром вводе.
+        searchJob?.cancel()
+        val generation = ++searchGeneration
+        searchJob = viewModelScope.launch {
             _searching.value = true
             _searchError.value = null
             try {
@@ -689,6 +699,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     val ytResult = yt.await()
                     val scResult = sc.await()
+                    if (generation != searchGeneration) return@launch
                     if (ytResult.isFailure && scResult.isFailure) {
                         _searchResults.value = emptyList()
                         _searchError.value = "Нет соединения с YouTube и SoundCloud. " +
@@ -705,13 +716,18 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     val service = if (serviceId == 1) ServiceList.SoundCloud else ServiceList.YouTube
                     OnlineRepository.search(service, q)
                 }
+                if (generation != searchGeneration) return@launch
                 _searchResults.value = results
                 if (results.isEmpty()) _searchError.value = "Ничего не найдено"
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _searchResults.value = emptyList()
-                _searchError.value = "Ошибка сети: ${e.message ?: "не удалось выполнить поиск"}"
+                if (generation == searchGeneration) {
+                    _searchResults.value = emptyList()
+                    _searchError.value = "Ошибка сети: ${e.message ?: "не удалось выполнить поиск"}"
+                }
             } finally {
-                _searching.value = false
+                if (generation == searchGeneration) _searching.value = false
             }
         }
     }
@@ -851,7 +867,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 UpdateDownloadManager.isReadyFor(appContext, info)
             }
             if (ready) {
-                installUpdate()
+                _installHint.value = true
                 return@launch
             }
             val downloading = withContext(Dispatchers.IO) {
@@ -877,9 +893,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 _updateDownloading.value = false
                 _updateReady.value = true
                 _updateProgress.value = 1f
-                _toast.value = "Обновление скачано — открываю установщик"
-                pendingInstall = true
-                installUpdate()
+                _toast.value = "Обновление скачано"
+                _installHint.value = true
             } else {
                 _updateDownloading.value = false
                 _updateProgress.value = null
@@ -890,6 +905,36 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 DownloadNotifications.failed(appContext)
             }
         }
+    }
+
+    /** Показать короткую подсказку про Play Защиту и только потом открыть установщик. */
+    fun requestInstall() {
+        val info = _updateInfo.value
+        if (info == null) {
+            _updateError.value = "Нет доступного обновления"
+            return
+        }
+        viewModelScope.launch {
+            val ready = withContext(Dispatchers.IO) {
+                UpdateDownloadManager.isReadyFor(appContext, info)
+            }
+            if (ready) {
+                _installHint.value = true
+            } else {
+                downloadAndInstallUpdate()
+            }
+        }
+    }
+
+    fun confirmInstall() {
+        if (!_installHint.value) return
+        _installHint.value = false
+        pendingInstall = true
+        installUpdate()
+    }
+
+    fun dismissInstallHint() {
+        _installHint.value = false
     }
 
     fun installUpdate() {

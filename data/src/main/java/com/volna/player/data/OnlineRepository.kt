@@ -1232,28 +1232,13 @@ object OnlineRepository {
      */
     suspend fun resolveForDownload(pageUrl: String, title: String, artist: String = ""): Resolved =
         withContext(Dispatchers.IO) {
-            val primary = runCatching { resolveDownloadSource(pageUrl, title) }.getOrNull()
-            if (primary != null) return@withContext primary
-
-            val clean = title.substringBefore("(").substringBefore("[").trim()
-                .ifBlank { title }
-            val queries = LinkedHashSet<String>()
-            if (clean.isNotBlank()) queries += clean
-            if (artist.isNotBlank() && clean.isNotBlank()) queries += "$artist $clean"
-            if (artist.isNotBlank()) queries += artist
-            for (query in queries) {
-                val results = runCatching {
-                    search(ServiceList.YouTube, query, 10)
-                }.getOrDefault(emptyList())
-                for (track in results) {
-                    val page = track.pageUrl ?: continue
-                    val resolved = runCatching {
-                        resolveDownloadSource(page, track.title)
-                    }.getOrNull()
-                    if (resolved != null) return@withContext resolved
-                }
+            // Скачиваем только выбранный трек. Запасной вариант - тот же ролик
+            // по другому адресу YouTube, а не похожий результат поиска.
+            for (variant in TrackLinks.variants(pageUrl)) {
+                val resolved = runCatching { resolveDownloadSource(variant, title) }.getOrNull()
+                if (resolved != null) return@withContext resolved
             }
-            throw IOException("Источник отдаёт только HLS или аудиопоток недоступен")
+            throw IOException("У этого трека нет потока для скачивания")
         }
 
     /**
@@ -1472,13 +1457,14 @@ object OnlineRepository {
         val isVertical: Boolean = false,
     )
 
-    /** Запасной источник: ищем тот же трек на SoundCloud и берём его поток. */
-    suspend fun resolveFallback(title: String): String? = withContext(Dispatchers.IO) {
-        val q = title.substringBefore("(").substringBefore("[").trim().ifBlank { title }
-        val results = runCatching { search(ServiceList.SoundCloud, q, 12) }.getOrDefault(emptyList())
-        for (t in results) {
-            val page = t.pageUrl ?: continue
-            val direct = runCatching { resolve(page).url }.getOrNull()
+    /**
+     * Запасной поток для того же самого трека: тот же ролик YouTube по
+     * другим адресам (www, m, music) и повторное извлечение. Поиск по
+     * названию не используется, иначе вместо выбранной песни зазвучит другая.
+     */
+    suspend fun resolveSameTrack(pageUrl: String): String? = withContext(Dispatchers.IO) {
+        for (variant in TrackLinks.variants(pageUrl)) {
+            val direct = runCatching { resolve(variant).url }.getOrNull()
             if (!direct.isNullOrBlank()) return@withContext direct
         }
         null

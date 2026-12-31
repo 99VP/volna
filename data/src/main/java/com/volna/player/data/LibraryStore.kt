@@ -333,7 +333,16 @@ class LibraryStore(context: Context) {
     }
 
     fun importData(text: String, options: LibraryTransferOptions): LibraryImportResult {
-        val root = JSONObject(text)
+        if (text.length > MAX_IMPORT_CHARS) {
+            throw IllegalArgumentException("Файл слишком большой для импорта")
+        }
+        val root = runCatching { JSONObject(text) }.getOrElse {
+            throw IllegalArgumentException("Файл повреждён или это не резервная копия")
+        }
+        val app = root.optString("app").ifBlank { "volna" }
+        if (!app.equals("volna", ignoreCase = true)) {
+            throw IllegalArgumentException("Файл создан другим приложением")
+        }
         var favoritesAdded = 0
         var playlistsAdded = 0
         var localAdded = 0
@@ -804,6 +813,7 @@ class LibraryStore(context: Context) {
         private const val KEY_LOCAL_EDITS = "local_edits"
         private const val KEY_DOWNLOADED = "downloaded"
         private const val KEY_DISLIKED_TRACKS = "disliked_tracks"
+        private const val MAX_IMPORT_CHARS = 12 * 1024 * 1024
 
         fun sameTrack(a: Track, b: Track): Boolean =
             if (a.isLocal || b.isLocal) {

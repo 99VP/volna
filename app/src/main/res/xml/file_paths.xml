@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <cache-path
+    <files-path
         name="volna_update"
+        path="volna-update/" />
+    <cache-path
+        name="volna_update_cache"
         path="volna-update/" />
     <external-files-path
         name="volna_downloads"

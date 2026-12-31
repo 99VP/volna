@@ -35,13 +35,15 @@ object UpdateDownloadManager {
     private fun expectedName(info: UpdateInfo): String =
         "Volna-${info.version}-${info.buildId.ifBlank { "new" }}.apk"
 
-    private fun expectedFile(context: Context, info: UpdateInfo): File {
-        val dir = File(
-            context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
-            "volna-update",
-        )
-        return File(dir, expectedName(info))
-    }
+    private fun updateDir(context: Context): File =
+        File(context.filesDir, "volna-update")
+
+    private fun legacyDir(context: Context): File? =
+        context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+            ?.let { File(it, "volna-update") }
+
+    private fun expectedFile(context: Context, info: UpdateInfo): File =
+        File(updateDir(context), expectedName(info))
 
     private fun matchesCurrent(context: Context, info: UpdateInfo): Boolean {
         val path = prefs(context).getString("downloadPath", null) ?: return false
@@ -237,28 +239,32 @@ object UpdateDownloadManager {
         .retryOnConnectionFailure(true)
         .build()
 
-    /** Убирает старые/недокачанные APK, чтобы они не занимали десятки мегабайт. */
+    /**
+     * Убирает старые/недокачанные APK. Внутренний каталог используем, потому
+     * что он всегда доступен и надёжнее отдаётся установщику через FileProvider.
+     */
     fun cleanupOld(context: Context) {
-        val dir = File(
-            context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
-            "volna-update",
-        )
         val installed = installedVersionCode(context)
-        dir.listFiles()?.forEach { file ->
-            when {
-                file.name.endsWith(".part") -> runCatching { file.delete() }
-                file.name.endsWith(".apk") -> {
-                    val archive = runCatching {
-                        context.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
-                    }.getOrNull()
-                    if (archive != null && archive.longVersionCode <= installed) {
-                        runCatching { file.delete() }
-                        val prefs = prefs(context)
-                        if (prefs.getString("downloadPath", null) == file.absolutePath) {
-                            prefs.edit()
-                                .remove("downloadPath")
-                                .putLong("downloadId", -1L)
-                                .apply()
+        val current = updateDir(context)
+        val dirs = listOfNotNull(updateDir(context), legacyDir(context))
+        for (dir in dirs) {
+            dir.listFiles()?.forEach { file ->
+                when {
+                    file.name.endsWith(".part") -> runCatching { file.delete() }
+                    file.name.endsWith(".apk") -> {
+                        val archive = runCatching {
+                            context.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+                        }.getOrNull()
+                        val notCurrent = dir != current || archive == null
+                        if (notCurrent || archive.longVersionCode <= installed) {
+                            runCatching { file.delete() }
+                            val prefs = prefs(context)
+                            if (prefs.getString("downloadPath", null) == file.absolutePath) {
+                                prefs.edit()
+                                    .remove("downloadPath")
+                                    .putLong("downloadId", -1L)
+                                    .apply()
+                            }
                         }
                     }
                 }
@@ -344,6 +350,7 @@ object UpdateDownloadManager {
         }.getOrNull() ?: return InstallResult.FAILED
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
+            clipData = android.content.ClipData.newRawUri("Волна", uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }

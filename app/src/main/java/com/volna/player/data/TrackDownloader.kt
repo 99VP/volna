@@ -27,7 +27,30 @@ object TrackDownloader {
     private const val MAX_RETRIES = 3
     private const val RETRY_DELAY_MS = 500L
 
+    /**
+     * Скачивает трек и сама перезапускает попытку при обрыве связи или
+     * устаревшей ссылке на поток. Пользователю не нужно нажимать заново.
+     */
     suspend fun download(
+        context: Context,
+        track: Track,
+        onProgress: (Float) -> Unit = {},
+    ): String = withContext(Dispatchers.IO) {
+        var lastError: Exception? = null
+        repeat(3) { attempt ->
+            try {
+                return@withContext downloadOnce(context, track, onProgress)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+                if (attempt < 2) delay(1000L * (attempt + 1))
+            }
+        }
+        throw lastError ?: IOException("Не удалось скачать трек")
+    }
+
+    private suspend fun downloadOnce(
         context: Context,
         track: Track,
         onProgress: (Float) -> Unit = {},
