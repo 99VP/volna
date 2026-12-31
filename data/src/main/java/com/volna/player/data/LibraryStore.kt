@@ -35,6 +35,8 @@ data class PlaybackSnapshot(
     val index: Int,
     val positionMs: Long,
     val anchorId: String? = null,
+    val shuffle: Boolean = false,
+    val repeatMode: Int = 0,
 )
 
 /** Пользовательские правки локального файла: теги, обложка и границы. */
@@ -527,6 +529,8 @@ class LibraryStore(context: Context) {
         index: Int,
         positionMs: Long,
         anchorId: String? = null,
+        shuffle: Boolean = false,
+        repeatMode: Int = 0,
     ) {
         if (tracks.isEmpty()) return
         val from = (index - 100).coerceAtLeast(0)
@@ -539,6 +543,8 @@ class LibraryStore(context: Context) {
                 put("tracks", tracksToJson(slice))
                 put("index", rel)
                 put("position", positionMs.coerceAtLeast(0L))
+                put("shuffle", shuffle)
+                put("repeat", repeatMode)
                 if (!anchorId.isNullOrBlank()) put("anchor", anchorId)
             }.toString(),
         )
@@ -555,6 +561,8 @@ class LibraryStore(context: Context) {
                 index = o.optInt("index", 0).coerceIn(0, tracks.lastIndex),
                 positionMs = o.optLong("position", 0L).coerceAtLeast(0L),
                 anchorId = o.optString("anchor", "").takeIf { it.isNotBlank() },
+                shuffle = o.optBoolean("shuffle", false),
+                repeatMode = o.optInt("repeat", 0),
             )
         }.getOrNull()
     }
@@ -614,6 +622,10 @@ class LibraryStore(context: Context) {
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    fun clearSearches() {
+        prefs.edit().remove(KEY_SEARCHES).apply()
     }
 
     fun addSearch(query: String) {

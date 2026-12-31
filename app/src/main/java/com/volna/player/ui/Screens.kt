@@ -73,6 +73,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
@@ -154,6 +155,7 @@ import kotlin.math.sin
 fun SearchOverlay(vm: PlayerViewModel, onDismiss: () -> Unit, onPlayed: () -> Unit) {
     var query by remember { mutableStateOf("") }
     var source by remember { mutableIntStateOf(-1) }
+    var recent by remember { mutableStateOf(vm.recentSearches()) }
     val results by vm.searchResults.collectAsState()
     val searching by vm.searching.collectAsState()
     val error by vm.searchError.collectAsState()
@@ -173,6 +175,17 @@ fun SearchOverlay(vm: PlayerViewModel, onDismiss: () -> Unit, onPlayed: () -> Un
             vm.playLink(q) { ok -> if (ok) onPlayed() }
         } else {
             vm.search(q, source)
+            recent = vm.recentSearches()
+        }
+    }
+
+    fun runQuery(q: String) {
+        query = q
+        if (OnlineRepository.linkFromInput(q) != null) {
+            vm.playLink(q) { ok -> if (ok) onPlayed() }
+        } else {
+            vm.search(q, source)
+            recent = vm.recentSearches()
         }
     }
 
@@ -266,6 +279,48 @@ fun SearchOverlay(vm: PlayerViewModel, onDismiss: () -> Unit, onPlayed: () -> Un
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(top = 6.dp),
                     )
+                }
+                if (query.isBlank() && results.isEmpty() && !searching && recent.isNotEmpty()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Недавние запросы",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = {
+                            vm.clearRecentSearches()
+                            recent = emptyList()
+                        }) { Text("Очистить") }
+                    }
+                    Column(Modifier.fillMaxWidth()) {
+                        recent.take(6).forEach { item ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable { runQuery(item) }
+                                    .padding(horizontal = 6.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    painterResource(R.drawable.ic_search),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    item,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
                 }
                 AnimatedVisibility(
                     visible = results.isNotEmpty(),

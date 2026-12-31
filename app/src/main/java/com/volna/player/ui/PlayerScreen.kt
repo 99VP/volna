@@ -311,6 +311,7 @@ fun PlayerScreen(vm: PlayerViewModel) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                     )
                 }
@@ -544,6 +545,7 @@ fun PlayerScreen(vm: PlayerViewModel) {
                 }
             }
         }
+
     }
 }
 

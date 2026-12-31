@@ -1233,10 +1233,24 @@ object OnlineRepository {
     suspend fun resolveForDownload(pageUrl: String, title: String, artist: String = ""): Resolved =
         withContext(Dispatchers.IO) {
             // Скачиваем только выбранный трек. Запасной вариант - тот же ролик
-            // по другому адресу YouTube, а не похожий результат поиска.
+            // по другому адресу YouTube, затем точное совпадение на SoundCloud.
             for (variant in TrackLinks.variants(pageUrl)) {
                 val resolved = runCatching { resolveDownloadSource(variant, title) }.getOrNull()
                 if (resolved != null) return@withContext resolved
+            }
+            if (title.isNotBlank()) {
+                val query = if (artist.isNotBlank()) "$artist $title" else title
+                val results = runCatching {
+                    search(ServiceList.SoundCloud, query, 12)
+                }.getOrDefault(emptyList())
+                for (cand in results) {
+                    if (!MusicFilter.sameSongCautious(title, artist, cand.title, cand.artist)) continue
+                    val candPage = cand.pageUrl ?: continue
+                    val resolved = runCatching {
+                        resolveDownloadSource(candPage, cand.title)
+                    }.getOrNull()
+                    if (resolved != null) return@withContext resolved
+                }
             }
             throw IOException("У этого трека нет потока для скачивания")
         }
@@ -1458,13 +1472,34 @@ object OnlineRepository {
     )
 
     /**
-     * Запасной поток для того же самого трека: тот же ролик YouTube по
-     * другим адресам (www, m, music) и повторное извлечение. Поиск по
-     * названию не используется, иначе вместо выбранной песни зазвучит другая.
+     * Запасной поток для того же самого трека. Сначала тот же ролик YouTube
+     * по другим адресам (www, m, music). Если YouTube не отдал поток
+     * (например, при включённом VPN), ищем ту же песню на SoundCloud, но
+     * берём только точное совпадение исполнителя и названия с близкой
+     * длительностью. Похожие и чужие песни не подставляются.
      */
-    suspend fun resolveSameTrack(pageUrl: String): String? = withContext(Dispatchers.IO) {
+    suspend fun resolveSameTrack(
+        pageUrl: String,
+        title: String = "",
+        artist: String = "",
+        durationMs: Long = 0L,
+    ): String? = withContext(Dispatchers.IO) {
         for (variant in TrackLinks.variants(pageUrl)) {
             val direct = runCatching { resolve(variant).url }.getOrNull()
+            if (!direct.isNullOrBlank()) return@withContext direct
+        }
+        if (title.isBlank()) return@withContext null
+        val query = if (artist.isNotBlank()) "$artist $title" else title
+        val results = runCatching {
+            search(ServiceList.SoundCloud, query, 12)
+        }.getOrDefault(emptyList())
+        for (cand in results) {
+            if (!MusicFilter.sameSongCautious(title, artist, cand.title, cand.artist)) continue
+            if (durationMs > 0L && cand.durationMs > 0L &&
+                kotlin.math.abs(cand.durationMs - durationMs) > 30_000L
+            ) continue
+            val candPage = cand.pageUrl ?: continue
+            val direct = runCatching { resolve(candPage).url }.getOrNull()
             if (!direct.isNullOrBlank()) return@withContext direct
         }
         null

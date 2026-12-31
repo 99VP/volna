@@ -13,6 +13,8 @@ object TrackMediaItem {
             .scheme(VolnaResolver.SCHEME)
             .authority("resolve")
             .appendQueryParameter("url", track.pageUrl)
+            .appendQueryParameter("title", track.title)
+            .appendQueryParameter("artist", track.artist)
             .build()
         track.streamUrl != null -> Uri.parse(track.streamUrl)
         else -> Uri.EMPTY

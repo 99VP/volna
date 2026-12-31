@@ -205,8 +205,7 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
         Column(
             Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .padding(top = if (decorations) 40.dp else 0.dp),
+                .statusBarsPadding(),
         ) {
             Row(
                 Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 2.dp, bottom = 2.dp),
@@ -403,7 +402,7 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
                         ) {
                             Button(
                                 onClick = {
-                                    if (updateReady) vm.requestInstall()
+                                    if (updateReady) vm.installUpdate()
                                     else vm.downloadAndInstallUpdate()
                                 },
                                 enabled = !updateDownloading,
@@ -437,14 +436,6 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
-                    Text(
-                        "При установке Google Play Защита может предложить проверить " +
-                            "приложение. Для APK не из магазина это обычное окно: " +
-                            "можно нажать «Установить без проверки».",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
                 }
 
                 SettingsGroup(title = "Данные") {
@@ -490,7 +481,10 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
                     }
                 }
 
-                SettingsGroup(title = "Ещё") {
+                ExpandableSection(
+                    title = "Игры",
+                    summary = "",
+                ) {
                     Row(
                         Modifier.fillMaxWidth().padding(bottom = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -504,32 +498,31 @@ fun SettingsScreen(vm: PlayerViewModel, onBack: () -> Unit) {
                             modifier = Modifier.weight(1f),
                         ) { Text("Судоку") }
                     }
+                }
+
+                SettingsGroup(title = "Ещё") {
                     if (developer) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("god mode", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
                             Switch(checked = godMode, onCheckedChange = { SettingsStore.setGodMode(it) })
                         }
                     }
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedButton(
-                            onClick = { showDiagnostics = true },
-                            modifier = Modifier.weight(1f),
-                        ) { Text("Диагностика") }
-                        OutlinedButton(
-                            onClick = { showPrivacy = true },
-                            modifier = Modifier.weight(1f),
-                        ) { Text("Приватность") }
-                    }
+                    OutlinedButton(
+                        onClick = { showDiagnostics = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Диагностика", maxLines = 1) }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { showPrivacy = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Приватность", maxLines = 1) }
                 }
 
                 Spacer(Modifier.height(20.dp))
                 Text(
-                    "Волна ${shortVersionName()} · без аккаунтов, рекламы и аналитики",
+                    "Версия ${shortVersionName()}",
                     modifier = Modifier.fillMaxWidth(),
-                    textAlign = TextAlign.Center,
+                    textAlign = TextAlign.End,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -16,10 +16,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.unit.IntOffset
@@ -31,7 +29,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.volna.player.R
 import com.volna.player.data.SettingsStore
 import kotlinx.coroutines.isActive
-import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -77,26 +74,25 @@ private data class Flake(
     val sizeDp: Float,
     val depth: Float,
     val alpha: Float,
+    val spin: Float,
+    val startAngle: Float,
 )
 
 /**
- * Фоновая зимняя сцена: реалистичная фотография еловых веток, тёплые
- * огоньки гирлянды и снег с глубиной. Рисуется под содержимым, поэтому
- * не перехватывает нажатия и не закрывает текст.
+ * Снегопад с глубиной: снежинки из растровых снимков настоящих снежинок.
+ * Дальние мелкие и чёткие, ближние крупные и размытые. Слой рисуется под
+ * содержимым, не перехватывает нажатия и останавливается, когда экран скрыт.
  */
 @Composable
-fun WinterDecor(modifier: Modifier = Modifier, snow: Boolean = true, top: Boolean = true) {
+fun WinterDecor(modifier: Modifier = Modifier) {
     val enabled = rememberWinterEnabled()
     if (!enabled) return
     val animOn = rememberSystemAnimationsOn()
-    val branches = ImageBitmap.imageResource(R.drawable.winter_branches)
-    val bokeh = ImageBitmap.imageResource(R.drawable.winter_bokeh)
-    val soft = ImageBitmap.imageResource(R.drawable.snow_soft)
-    val ring = ImageBitmap.imageResource(R.drawable.snow_bokeh)
-    val glow = ImageBitmap.imageResource(R.drawable.light_glow)
+    val crystal = ImageBitmap.imageResource(R.drawable.snow_crystal)
+    val crystalSoft = ImageBitmap.imageResource(R.drawable.snow_crystal_soft)
     val flakes = remember {
         val rnd = Random(20261231)
-        List(26) {
+        List(24) {
             val depth = rnd.nextFloat()
             Flake(
                 x = rnd.nextFloat(),
@@ -104,10 +100,12 @@ fun WinterDecor(modifier: Modifier = Modifier, snow: Boolean = true, top: Boolea
                 speed = 0.035f + depth * 0.11f + rnd.nextFloat() * 0.02f,
                 sway = 10f + rnd.nextFloat() * 26f,
                 swayFreq = 0.35f + rnd.nextFloat() * 0.7f,
-                sizeDp = 3.5f + depth * 16f + rnd.nextFloat() * 4f,
+                sizeDp = 6f + depth * 22f + rnd.nextFloat() * 5f,
                 depth = depth,
-                alpha = if (depth > 0.72f) 0.30f + rnd.nextFloat() * 0.16f
-                else 0.35f + rnd.nextFloat() * 0.4f,
+                alpha = if (depth > 0.68f) 0.32f + rnd.nextFloat() * 0.16f
+                else 0.5f + rnd.nextFloat() * 0.32f,
+                spin = (rnd.nextFloat() - 0.5f) * 24f,
+                startAngle = rnd.nextFloat() * 360f,
             )
         }
     }
@@ -129,71 +127,20 @@ fun WinterDecor(modifier: Modifier = Modifier, snow: Boolean = true, top: Boolea
         val h = size.height
         val t = if (animOn) time else 4.2f
 
-        if (top) {
-            // Ветки: верхняя часть фотографии, мягко растворяющаяся в фон.
-            val srcH = (branches.height * 0.60f).toInt().coerceAtLeast(1)
-            val dstH = w * srcH / branches.width
-            val topShift = -w * 0.02f
-            drawImage(
-                image = branches,
-                srcOffset = IntOffset(0, 0),
-                srcSize = IntSize(branches.width, srcH),
-                dstOffset = IntOffset(0, topShift.toInt()),
-                dstSize = IntSize(w.toInt(), dstH.toInt()),
-                alpha = 0.92f,
-            )
-            // Тёплые огоньки гирлянды поверх веток.
-            val bokehH = w * 0.22f
-            val pulse = 0.62f + 0.10f * sin(t * 1.3f)
-            drawImage(
-                image = bokeh,
-                dstOffset = IntOffset(0, (-w * 0.04f).toInt()),
-                dstSize = IntSize(w.toInt(), (bokehH * 1.25f).toInt()),
-                alpha = pulse,
-                blendMode = BlendMode.Screen,
-            )
-            val lamps = 9
-            val lampSize = 30.dp.toPx()
-            for (i in 0 until lamps) {
-                val fx = (i + 0.5f) / lamps
-                val x = w * fx
-                val y = w * 0.035f + sin(i * 1.9f + 0.4f) * w * 0.028f + w * 0.012f
-                val twinkle = 0.30f + 0.22f * (0.5f + 0.5f * sin(t * (1.1f + i * 0.17f) + i * 1.3f))
-                drawImage(
-                    image = glow,
-                    dstOffset = IntOffset((x - lampSize / 2f).toInt(), (y - lampSize / 2f).toInt()),
-                    dstSize = IntSize(lampSize.toInt(), lampSize.toInt()),
-                    alpha = twinkle,
-                    blendMode = BlendMode.Screen,
-                    colorFilter = ColorFilter.tint(Color(0xFFFFC574), BlendMode.SrcIn),
-                )
-            }
-            // Тонкая тень под сценой, чтобы заголовок читался.
-            drawRect(
-                brush = androidx.compose.ui.graphics.Brush.verticalGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        Color.Black.copy(alpha = 0.10f),
-                        Color.Transparent,
-                    ),
-                    startY = dstH * 0.45f,
-                    endY = dstH * 1.15f,
-                ),
-                topLeft = Offset(0f, dstH * 0.45f),
-                size = androidx.compose.ui.geometry.Size(w, dstH * 0.7f),
-            )
-        }
-
-        if (snow) {
-            for (f in flakes) {
-                val yy = ((f.phase + t * f.speed) % 1.15f - 0.08f) * h
-                val xx = ((f.x + sin(t * f.swayFreq + f.phase * 6.283f) * f.sway / 360f) % 1f + 1f) % 1f * w
-                val sz = f.sizeDp.dp.toPx()
-                val img = if (f.depth in 0.35f..0.72f) ring else soft
+        for (f in flakes) {
+            val yy = ((f.phase + t * f.speed) % 1.15f - 0.08f) * h
+            val xx = ((f.x + sin(t * f.swayFreq + f.phase * 6.283f) * f.sway / 360f) % 1f + 1f) % 1f * w
+            val sz = f.sizeDp.dp.toPx()
+            val img = if (f.depth > 0.42f) crystalSoft else crystal
+            val angle = f.startAngle + t * f.spin
+            val left = (xx - sz / 2f).toInt()
+            val top = (yy - sz / 2f).toInt()
+            val px = sz.toInt().coerceAtLeast(1)
+            rotate(degrees = angle, pivot = Offset(xx, yy)) {
                 drawImage(
                     image = img,
-                    dstOffset = IntOffset((xx - sz / 2f).toInt(), (yy - sz / 2f).toInt()),
-                    dstSize = IntSize(sz.toInt().coerceAtLeast(1), sz.toInt().coerceAtLeast(1)),
+                    dstOffset = IntOffset(left, top),
+                    dstSize = IntSize(px, px),
                     alpha = f.alpha,
                     blendMode = BlendMode.Screen,
                 )

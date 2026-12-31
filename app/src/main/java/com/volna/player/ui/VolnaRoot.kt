@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -135,8 +136,7 @@ fun VolnaRoot(
     val updateProgress by vm.updateProgress.collectAsState()
     val updateDismissed by vm.updateDismissed.collectAsState()
     val updateReady by vm.updateReady.collectAsState()
-    val installHint by vm.installHint.collectAsState()
-    val decorations by com.volna.player.data.SettingsStore.decorations.collectAsState()
+    val isPlaying by vm.isPlaying.collectAsState()
 
     val pagerState = rememberPagerState(initialPage = PLAYER_PAGE) { 5 }
     val scope = rememberCoroutineScope()
@@ -294,15 +294,37 @@ fun VolnaRoot(
                     bottomBar = {
                         if (!watchFullscreen && playlistDetail == null) {
                             Column {
-                                MiniPlayer(
-                                    vm = vm,
-                                    onExpand = { goToPage(PLAYER_PAGE) },
-                                )
-                                VolnaBottomBar(
-                                    page = pagerState.currentPage,
-                                    onSelect = { page -> goToPage(page) },
-                                    onSettings = { showSettings = true },
-                                )
+                                Box {
+                                    MiniPlayer(
+                                        vm = vm,
+                                        onExpand = { goToPage(PLAYER_PAGE) },
+                                    )
+                                    SnowDrift(
+                                        active = isPlaying,
+                                        seed = 3,
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .fillMaxWidth()
+                                            .height(18.dp)
+                                            .offset(y = (-18).dp),
+                                    )
+                                }
+                                Box {
+                                    VolnaBottomBar(
+                                        page = pagerState.currentPage,
+                                        onSelect = { page -> goToPage(page) },
+                                        onSettings = { showSettings = true },
+                                    )
+                                    SnowDrift(
+                                        active = !isPlaying,
+                                        seed = 7,
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .fillMaxWidth()
+                                            .height(16.dp)
+                                            .offset(y = (-16).dp),
+                                    )
+                                }
                             }
                         }
                     },
@@ -310,11 +332,6 @@ fun VolnaRoot(
                     Column(
                         Modifier
                             .padding(padding)
-                            .padding(
-                                top = if (decorations && !watchFullscreen &&
-                                    playlistDetail == null
-                                ) 40.dp else 0.dp,
-                            )
                             .fillMaxSize(),
                     ) {
                         if (!watchFullscreen && playlistDetail == null) {
@@ -402,7 +419,7 @@ fun VolnaRoot(
                                 ready = updateReady,
                                 onDismiss = { vm.dismissUpdate() },
                                 onUpdate = {
-                                    if (updateReady) vm.requestInstall()
+                                    if (updateReady) vm.installUpdate()
                                     else vm.downloadAndInstallUpdate()
                                 },
                             )
@@ -528,28 +545,6 @@ fun VolnaRoot(
                     },
                     dismissButton = {
                         TextButton(onClick = { confirmWatch = null }) { Text("Отмена") }
-                    },
-                )
-            }
-
-            if (installHint) {
-                AlertDialog(
-                    onDismissRequest = { vm.dismissInstallHint() },
-                    title = { Text("Установка обновления") },
-                    text = {
-                        Text(
-                            "Откроется системный установщик. Google Play Защита может " +
-                                "предложить проверить приложение, потому что Волна " +
-                                "устанавливается не из магазина. Это обычное окно. " +
-                                "Чтобы установить сразу, выберите «Установить без проверки». " +
-                                "Проверка тоже безопасна, но занимает время.",
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(onClick = { vm.confirmInstall() }) { Text("Установить") }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { vm.dismissInstallHint() }) { Text("Отмена") }
                     },
                 )
             }

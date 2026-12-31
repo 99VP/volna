@@ -23,11 +23,13 @@ class VolnaResolver : ResolvingDataSource.Resolver {
         val uri = dataSpec.uri
         if (uri.scheme != SCHEME) return dataSpec
         val page = uri.getQueryParameter("url") ?: return dataSpec
-        val direct = StreamUrlCache.get(page) ?: resolve(page)
+        val title = uri.getQueryParameter("title").orEmpty()
+        val artist = uri.getQueryParameter("artist").orEmpty()
+        val direct = StreamUrlCache.get(page) ?: resolve(page, title, artist)
         return dataSpec.withUri(Uri.parse(direct))
     }
 
-    private fun resolve(page: String): String {
+    private fun resolve(page: String, title: String, artist: String): String {
         val direct = runCatching {
             runBlocking { OnlineRepository.resolve(page) }.url
         }.getOrNull()
@@ -37,7 +39,7 @@ class VolnaResolver : ResolvingDataSource.Resolver {
         }
         // Повторяем тот же трек по другим адресам YouTube.
         val alt = runCatching {
-            runBlocking { OnlineRepository.resolveSameTrack(page) }
+            runBlocking { OnlineRepository.resolveSameTrack(page, title, artist) }
         }.getOrNull()
         if (!alt.isNullOrBlank()) {
             StreamUrlCache.put(page, alt)

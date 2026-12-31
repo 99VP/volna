@@ -228,9 +228,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val _updateReady = MutableStateFlow(false)
     val updateReady: StateFlow<Boolean> = _updateReady.asStateFlow()
 
-    /** Подсказка перед установщиком про окно Google Play Защиты. */
-    private val _installHint = MutableStateFlow(false)
-    val installHint: StateFlow<Boolean> = _installHint.asStateFlow()
 
     /** После перехода в настройки разрешения установки повторяем установку. */
     private var pendingInstall = false
@@ -243,6 +240,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _updateDismissed = MutableStateFlow<String?>(null)
     val updateDismissed: StateFlow<String?> = _updateDismissed.asStateFlow()
+
 
     // ---- Просмотр --------------------------------------------------------
 
@@ -867,7 +865,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 UpdateDownloadManager.isReadyFor(appContext, info)
             }
             if (ready) {
-                _installHint.value = true
+                installUpdate()
                 return@launch
             }
             val downloading = withContext(Dispatchers.IO) {
@@ -893,8 +891,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 _updateDownloading.value = false
                 _updateReady.value = true
                 _updateProgress.value = 1f
-                _toast.value = "Обновление скачано"
-                _installHint.value = true
+                _toast.value = "Обновление скачано — открываю установщик"
+                pendingInstall = true
+                installUpdate()
             } else {
                 _updateDownloading.value = false
                 _updateProgress.value = null
@@ -905,36 +904,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 DownloadNotifications.failed(appContext)
             }
         }
-    }
-
-    /** Показать короткую подсказку про Play Защиту и только потом открыть установщик. */
-    fun requestInstall() {
-        val info = _updateInfo.value
-        if (info == null) {
-            _updateError.value = "Нет доступного обновления"
-            return
-        }
-        viewModelScope.launch {
-            val ready = withContext(Dispatchers.IO) {
-                UpdateDownloadManager.isReadyFor(appContext, info)
-            }
-            if (ready) {
-                _installHint.value = true
-            } else {
-                downloadAndInstallUpdate()
-            }
-        }
-    }
-
-    fun confirmInstall() {
-        if (!_installHint.value) return
-        _installHint.value = false
-        pendingInstall = true
-        installUpdate()
-    }
-
-    fun dismissInstallHint() {
-        _installHint.value = false
     }
 
     fun installUpdate() {
@@ -2179,8 +2148,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         for (i in 0 until c.mediaItemCount) tracks.add(trackFromMediaItem(c.getMediaItemAt(i)))
         val position = c.currentPosition.coerceAtLeast(0L)
         val anchorId = styleAnchor?.id
+        val shuffle = c.shuffleModeEnabled
+        val repeat = c.repeatMode
         viewModelScope.launch(Dispatchers.IO) {
-            store.savePlayback(tracks, index, position, anchorId)
+            store.savePlayback(tracks, index, position, anchorId, shuffle, repeat)
         }
     }
 
@@ -2199,6 +2170,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                             val items = snap.tracks.map { TrackMediaItem.toMediaItem(it) }
                             val index = snap.index.coerceIn(0, items.lastIndex)
                             c.setMediaItems(items, index, snap.positionMs)
+                            c.shuffleModeEnabled = snap.shuffle
+                            c.repeatMode = snap.repeatMode
                             c.prepare()
                             c.pause()
                             styleAnchor = snap.anchorId?.let { id ->
@@ -2218,6 +2191,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (restored) persistPlayback()
         }
+    }
+
+    fun recentSearches(): List<String> = runCatching { store.recentSearches() }.getOrDefault(emptyList())
+
+    fun clearRecentSearches() {
+        runCatching { store.clearSearches() }
     }
 
     override fun onCleared() {

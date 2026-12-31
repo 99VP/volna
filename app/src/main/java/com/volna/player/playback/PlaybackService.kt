@@ -66,6 +66,7 @@ class PlaybackService : MediaSessionService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var bufferingSince = 0L
+    private var bufferingRetryUsed = false
     private val errorAttempts = ConcurrentHashMap<String, Int>()
     private val prefetching = ConcurrentHashMap.newKeySet<String>()
 
@@ -162,12 +163,17 @@ class PlaybackService : MediaSessionService() {
                 }
                 errorAttempts[item.mediaId] = attempts + 1
                 val mediaId = item.mediaId
+                val target0 = item
                 // Повторяем тот же трек: заново получаем поток по другому
                 // адресу этого же ролика. Другую песню не подставляем.
                 scope.launch {
                     val direct = withContext(Dispatchers.IO) {
                         StreamUrlCache.invalidate(page)
-                        runCatching { OnlineRepository.resolveSameTrack(page) }.getOrNull()
+                        val title = target0.mediaMetadata.title?.toString().orEmpty()
+                        val artist = target0.mediaMetadata.artist?.toString().orEmpty()
+                        runCatching {
+                            OnlineRepository.resolveSameTrack(page, title, artist)
+                        }.getOrNull()
                     }
                     val target = player.currentMediaItem
                     if (direct != null && target != null && target.mediaId == mediaId &&
@@ -216,16 +222,39 @@ class PlaybackService : MediaSessionService() {
                     val now = System.currentTimeMillis()
                     if (bufferingSince == 0L) {
                         bufferingSince = now
-                    } else if (now - bufferingSince > 25000) {
+                        bufferingRetryUsed = false
+                    } else if (now - bufferingSince > 45000) {
                         bufferingSince = 0L
-                        if (player.hasNextMediaItem()) {
-                            player.seekToNextMediaItem()
+                        val item = player.currentMediaItem
+                        val uri = item?.localConfiguration?.uri
+                        val page = if (uri?.scheme == VolnaResolver.SCHEME) {
+                            uri.getQueryParameter("url")
+                        } else null
+                        if (!bufferingRetryUsed && item != null && uri != null && !page.isNullOrBlank()) {
+                            // Долго грузится: пробуем тот же трек заново, а не переключаем сразу.
+                            bufferingRetryUsed = true
+                            StreamUrlCache.invalidate(page)
+                            val retryUri = uri.buildUpon()
+                                .appendQueryParameter("stall", now.toString())
+                                .build()
+                            val index = player.currentMediaItemIndex
+                            if (index in 0 until player.mediaItemCount) {
+                                player.replaceMediaItem(index, item.buildUpon().setUri(retryUri).build())
+                            }
+                            player.prepare()
+                            player.play()
+                        } else {
+                            bufferingRetryUsed = false
+                            if (player.hasNextMediaItem()) {
+                                player.seekToNextMediaItem()
+                            }
+                            player.prepare()
+                            player.play()
                         }
-                        player.prepare()
-                        player.play()
                     }
                 } else {
                     bufferingSince = 0L
+                    bufferingRetryUsed = false
                 }
             }
         }
